@@ -1,5 +1,4 @@
-# Local overrides & temp files
-config.conf
+# Temp and backup files
 *.bak
 *.tmp
 .DS_Store

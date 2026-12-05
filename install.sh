@@ -1,99 +1,52 @@
 #!/usr/bin/env bash
-# Installer for termux-welcome
+# install.sh - Install welcome.sh and matching PS1 prompt for Termux
 
 set -euo pipefail
 
-REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BIN_SOURCE="${REPO_DIR}/bin/termux-welcome"
-INSTALL_BIN_DIR="${PREFIX:-$HOME/.local}/bin"
-INSTALL_BIN="${INSTALL_BIN_DIR}/termux-welcome"
-CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/termux-welcome"
-CONFIG_FILE="${CONFIG_DIR}/config.conf"
-EXAMPLE_CONFIG="${REPO_DIR}/config.example.conf"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SOURCE_SCRIPT="${SCRIPT_DIR}/welcome.sh"
+TARGET_SCRIPT="${HOME}/welcome.sh"
+BASHRC="${HOME}/.bashrc"
 
-AUTO_YES="false"
-SILENCE_MOTD="true"
+MARKER_START="# >>> termux-welcome >>>"
+MARKER_END="# <<< termux-welcome <<<"
 
-usage() {
-    cat <<EOF
-Install termux-welcome
+if [[ ! -f "$SOURCE_SCRIPT" ]]; then
+    echo "Error: welcome.sh not found in ${SCRIPT_DIR}" >&2
+    exit 1
+fi
 
-Usage: ./install.sh [OPTIONS]
+chmod +x "$SOURCE_SCRIPT"
 
-Options:
-  -y, --yes         Non-interactive install
-      --keep-motd   Do not create ~/.hushlogin to silence default Termux MOTD
-  -h, --help        Show this help message
-EOF
-}
+if [[ "$SOURCE_SCRIPT" != "$TARGET_SCRIPT" ]]; then
+    ln -sf "$SOURCE_SCRIPT" "$TARGET_SCRIPT"
+    echo "Linked ${TARGET_SCRIPT} -> ${SOURCE_SCRIPT}"
+fi
 
-while [[ $# -gt 0 ]]; do
-    case "$1" in
-        -y|--yes)
-            AUTO_YES="true"
-            shift
-            ;;
-        --keep-motd)
-            SILENCE_MOTD="false"
-            shift
-            ;;
-        -h|--help)
-            usage
-            exit 0
-            ;;
-        *)
-            echo "Unknown option: $1" >&2
-            usage >&2
-            exit 1
-            ;;
-    esac
-done
+[[ -f "$BASHRC" ]] || touch "$BASHRC"
 
-chmod +x "$BIN_SOURCE"
-mkdir -p "$INSTALL_BIN_DIR" "$CONFIG_DIR"
-
-ln -sf "$BIN_SOURCE" "$INSTALL_BIN"
-echo "Linked ${INSTALL_BIN} -> ${BIN_SOURCE}"
-
-if [[ ! -f "$CONFIG_FILE" ]]; then
-    cp "$EXAMPLE_CONFIG" "$CONFIG_FILE"
-    echo "Created config at ${CONFIG_FILE}"
+if grep -qF "$MARKER_START" "$BASHRC" || grep -qF "welcome.sh" "$BASHRC"; then
+    echo "Startup hook already present in ${BASHRC} (skipping)."
 else
-    echo "Keeping existing config at ${CONFIG_FILE}"
+    PS1_EXPORT="$(bash "$SOURCE_SCRIPT" --ps1)"
+    cat >> "$BASHRC" <<EOF
+
+${MARKER_START}
+if [[ \$- == *i* ]]; then
+    clear && bash ~/welcome.sh
+    ${PS1_EXPORT}
 fi
-
-add_shell_hook() {
-    local rc_file="$1"
-    local marker_start="# >>> termux-welcome >>>"
-    local marker_end="# <<< termux-welcome <<<"
-
-    [[ -f "$rc_file" ]] || touch "$rc_file"
-
-    if grep -qF "$marker_start" "$rc_file"; then
-        echo "Startup hook already present in ${rc_file}"
-        return 0
-    fi
-
-    cat >> "$rc_file" <<EOF
-
-${marker_start}
-if [[ \$- == *i* ]] && command -v termux-welcome >/dev/null 2>&1; then
-    termux-welcome
-fi
-${marker_end}
+${MARKER_END}
 EOF
-    echo "Added startup hook to ${rc_file}"
-}
-
-add_shell_hook "$HOME/.bashrc"
-if [[ -f "$HOME/.zshrc" ]]; then
-    add_shell_hook "$HOME/.zshrc"
+    echo "Added startup welcome and custom PS1 to ${BASHRC}"
 fi
 
-if [[ "$SILENCE_MOTD" == "true" && ! -f "$HOME/.hushlogin" ]]; then
-    touch "$HOME/.hushlogin"
-    echo "Created ~/.hushlogin to silence default Termux MOTD"
+if [[ ! -f "${HOME}/.hushlogin" ]]; then
+    touch "${HOME}/.hushlogin"
+    echo "Created ~/.hushlogin to hide default Termux MOTD"
 fi
 
 echo ""
-echo "Installation complete! Run 'termux-welcome' to preview."
+echo "Done! Previewing dashboard:"
+bash "$TARGET_SCRIPT"
+echo "Run 'source ~/.bashrc' (or restart Termux) to activate the new prompt."
