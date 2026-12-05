@@ -673,6 +673,110 @@ test_cli() {
     rm -rf "$tmpdir"
 }
 
+test_install() {
+    echo "=== Task 6: install.sh ==="
+    local tmpdir=""
+    tmpdir=$(mktemp -d)
+    local fake_home="${tmpdir}/home1"
+    mkdir -p "$fake_home"
+    printf 'export EXISTING_BASH=1\n' > "${fake_home}/.bashrc"
+    printf 'export EXISTING_ZSH=1\n' > "${fake_home}/.zshrc"
+
+    # Run install.sh twice with both .bashrc and .zshrc present
+    HOME="$fake_home" \
+    PREFIX="" \
+    SHELL="/bin/bash" \
+    WELCOME_BIN_DIR="${fake_home}/.local/bin" \
+    WELCOME_CONFIG_DIR="${fake_home}/.config/termux-welcome" \
+    WELCOME_SKIP_PKG_INSTALL=1 \
+    WELCOME_NO_AUTO_UPDATE=1 \
+    WELCOME_DISABLE_CHAFA=1 \
+    bash "${REPO_ROOT}/install.sh" >/dev/null 2>&1
+
+    HOME="$fake_home" \
+    PREFIX="" \
+    SHELL="/bin/bash" \
+    WELCOME_BIN_DIR="${fake_home}/.local/bin" \
+    WELCOME_CONFIG_DIR="${fake_home}/.config/termux-welcome" \
+    WELCOME_SKIP_PKG_INSTALL=1 \
+    WELCOME_NO_AUTO_UPDATE=1 \
+    WELCOME_DISABLE_CHAFA=1 \
+    bash "${REPO_ROOT}/install.sh" >/dev/null 2>&1
+
+    if [[ -L "${fake_home}/.local/bin/welcome" ]]; then
+        pass "install.sh installs welcome symlink in bin dir"
+    else
+        fail "install.sh installs welcome symlink in bin dir"
+    fi
+
+    if [[ -L "${fake_home}/welcome.sh" ]]; then
+        pass "install.sh keeps ~/welcome.sh compatibility symlink"
+    else
+        fail "install.sh keeps ~/welcome.sh compatibility symlink"
+    fi
+
+    if [[ -f "${fake_home}/.hushlogin" ]]; then
+        pass "install.sh creates ~/.hushlogin"
+    else
+        fail "install.sh creates ~/.hushlogin"
+    fi
+
+    local b_start="" b_end="" z_start="" z_end=""
+    b_start=$(grep -cF '# >>> termux-welcome >>>' "${fake_home}/.bashrc" || true)
+    b_end=$(grep -cF '# <<< termux-welcome <<<' "${fake_home}/.bashrc" || true)
+    z_start=$(grep -cF '# >>> termux-welcome >>>' "${fake_home}/.zshrc" || true)
+    z_end=$(grep -cF '# <<< termux-welcome <<<' "${fake_home}/.zshrc" || true)
+
+    assert_eq "$b_start" "1" "idempotent: exactly 1 start marker in .bashrc"
+    assert_eq "$b_end" "1" "idempotent: exactly 1 end marker in .bashrc"
+    assert_eq "$z_start" "1" "idempotent: exactly 1 start marker in .zshrc"
+    assert_eq "$z_end" "1" "idempotent: exactly 1 end marker in .zshrc"
+
+    local b_content="" z_content=""
+    b_content=$(cat "${fake_home}/.bashrc")
+    z_content=$(cat "${fake_home}/.zshrc")
+
+    assert_contains "$b_content" "EXISTING_BASH=1" ".bashrc preserves existing user lines"
+    assert_contains "$z_content" "EXISTING_ZSH=1" ".zshrc preserves existing user lines"
+    assert_contains "$b_content" "--ps1 bash" ".bashrc uses bash PS1 mode"
+    assert_contains "$z_content" "--ps1 zsh" ".zshrc uses zsh PS1 mode"
+    assert_contains "$b_content" ".local/bin" ".bashrc adds ~/.local/bin to PATH"
+    assert_contains "$z_content" ".local/bin" ".zshrc adds ~/.local/bin to PATH"
+    assert_not_contains "$b_content" "clear &&" ".bashrc does not gate welcome behind clear &&"
+
+    if bash -n "${fake_home}/.bashrc" 2>/dev/null; then
+        pass "generated .bashrc passes bash -n syntax check"
+    else
+        fail "generated .bashrc passes bash -n syntax check"
+    fi
+
+    # Installed welcome binary executes --help cleanly
+    local bin_help=""
+    bin_help=$(HOME="$fake_home" WELCOME_CONFIG_DIR="${fake_home}/.config/termux-welcome" "${fake_home}/.local/bin/welcome" --help 2>&1)
+    assert_contains "$bin_help" "--avatar" "installed welcome symlink executes --help"
+
+    # When SHELL=/bin/zsh and neither rc file exists, creates .zshrc
+    local fake_home2="${tmpdir}/home2"
+    mkdir -p "$fake_home2"
+    HOME="$fake_home2" \
+    PREFIX="" \
+    SHELL="/bin/zsh" \
+    WELCOME_BIN_DIR="${fake_home2}/.local/bin" \
+    WELCOME_CONFIG_DIR="${fake_home2}/.config/termux-welcome" \
+    WELCOME_SKIP_PKG_INSTALL=1 \
+    WELCOME_NO_AUTO_UPDATE=1 \
+    WELCOME_DISABLE_CHAFA=1 \
+    bash "${REPO_ROOT}/install.sh" >/dev/null 2>&1
+
+    if [[ -f "${fake_home2}/.zshrc" && ! -f "${fake_home2}/.bashrc" ]]; then
+        pass "zsh-only system creates ~/.zshrc without spurious ~/.bashrc"
+    else
+        fail "zsh-only system creates ~/.zshrc without spurious ~/.bashrc"
+    fi
+
+    rm -rf "$tmpdir"
+}
+
 run_suite() {
     local filter="${1:-all}"
     case "$filter" in
@@ -682,6 +786,7 @@ run_suite() {
             test_platform
             test_render
             test_cli
+            test_install
             ;;
         config)
             test_config
@@ -697,6 +802,9 @@ run_suite() {
             ;;
         cli)
             test_cli
+            ;;
+        install)
+            test_install
             ;;
         *)
             echo "Unknown test group: $filter" >&2
