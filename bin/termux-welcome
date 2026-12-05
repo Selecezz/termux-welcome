@@ -1,0 +1,470 @@
+#!/usr/bin/env bash
+# termux-welcome - Fast, zero-dependency Termux startup dashboard
+
+set -u
+
+VERSION="1.0.0"
+
+# Defaults
+USER_NAME="${USER_NAME:-}"
+THEME="catppuccin"
+SHOW_BANNER="true"
+SHOW_TIPS="true"
+SHOW_BATTERY="auto"
+COMPACT_MODE="auto"
+CUSTOM_NOTE=""
+NO_COLOR="false"
+CONFIG_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/termux-welcome/config.conf"
+
+usage() {
+    cat <<EOF
+termux-welcome v${VERSION} - Termux startup dashboard
+
+Usage: termux-welcome [OPTIONS]
+
+Options:
+  -c, --compact        Force compact layout
+  -C, --config PATH    Use a custom configuration file
+      --no-color       Disable ANSI colors
+  -h, --help           Show this help message
+  -v, --version        Show version
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -c|--compact)
+            COMPACT_MODE="true"
+            shift
+            ;;
+        -C|--config)
+            if [[ -z "${2:-}" ]]; then
+                echo "Error: --config requires a file path" >&2
+                exit 1
+            fi
+            CONFIG_FILE="$2"
+            shift 2
+            ;;
+        --no-color)
+            NO_COLOR="true"
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        -v|--version)
+            echo "termux-welcome v${VERSION}"
+            exit 0
+            ;;
+        *)
+            echo "Unknown option: $1" >&2
+            usage >&2
+            exit 1
+            ;;
+    esac
+done
+
+load_config() {
+    local file="$1"
+    [[ -f "$file" ]] || return 0
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        # Skip comments and blank lines
+        [[ "$line" =~ ^[[:space:]]*# ]] && continue
+        [[ "$line" =~ ^[[:space:]]*$ ]] && continue
+        if [[ "$line" =~ ^[[:space:]]*([A-Z_]+)[[:space:]]*=[[:space:]]*(.*)[[:space:]]*$ ]]; then
+            local key="${BASH_REMATCH[1]}"
+            local val="${BASH_REMATCH[2]}"
+            # Strip surrounding single or double quotes
+            val="${val#\"}"
+            val="${val%\"}"
+            val="${val#\'}"
+            val="${val%\'}"
+            case "$key" in
+                USER_NAME) USER_NAME="$val" ;;
+                THEME) THEME="$val" ;;
+                SHOW_BANNER) SHOW_BANNER="$val" ;;
+                SHOW_TIPS) SHOW_TIPS="$val" ;;
+                SHOW_BATTERY) SHOW_BATTERY="$val" ;;
+                COMPACT_MODE)
+                    # CLI flag --compact takes precedence if already set to true
+                    [[ "$COMPACT_MODE" != "true" ]] && COMPACT_MODE="$val"
+                    ;;
+                CUSTOM_NOTE) CUSTOM_NOTE="$val" ;;
+            esac
+        fi
+    done < "$file"
+}
+
+load_config "$CONFIG_FILE"
+
+# Color setup
+setup_colors() {
+    if [[ "$NO_COLOR" == "true" ]] || [[ "$THEME" == "mono" ]] || [[ -n "${NO_COLOR_ENV:-}" ]]; then
+        C_RESET="" C_BOLD="" C_DIM=""
+        C_PRIMARY="" C_SECONDARY="" C_ACCENT=""
+        C_GOOD="" C_WARN="" C_CRIT="" C_BORDER="" C_TEXT=""
+        return
+    fi
+
+    C_RESET=$'\033[0m'
+    C_BOLD=$'\033[1m'
+    C_DIM=$'\033[2m'
+    C_TEXT=$'\033[38;5;252m'
+
+    case "$THEME" in
+        nord)
+            C_PRIMARY=$'\033[38;5;110m'    # Frost blue
+            C_SECONDARY=$'\033[38;5;111m'  # Light blue
+            C_ACCENT=$'\033[38;5;139m'     # Aurora purple
+            C_GOOD=$'\033[38;5;108m'       # Aurora green
+            C_WARN=$'\033[38;5;222m'       # Aurora yellow
+            C_CRIT=$'\033[38;5;174m'       # Aurora red
+            C_BORDER=$'\033[38;5;60m'      # Polar night
+            ;;
+        emerald)
+            C_PRIMARY=$'\033[38;5;42m'     # Emerald
+            C_SECONDARY=$'\033[38;5;49m'   # Mint
+            C_ACCENT=$'\033[38;5;39m'      # Cyan
+            C_GOOD=$'\033[38;5;82m'        # Bright green
+            C_WARN=$'\033[38;5;220m'       # Gold
+            C_CRIT=$'\033[38;5;203m'       # Coral red
+            C_BORDER=$'\033[38;5;238m'     # Slate
+            ;;
+        catppuccin|*)
+            C_PRIMARY=$'\033[38;5;147m'    # Lavender
+            C_SECONDARY=$'\033[38;5;117m'  # Sky
+            C_ACCENT=$'\033[38;5;212m'     # Pink
+            C_GOOD=$'\033[38;5;151m'       # Green
+            C_WARN=$'\033[38;5;223m'       # Peach/Yellow
+            C_CRIT=$'\033[38;5;210m'       # Red
+            C_BORDER=$'\033[38;5;240m'     # Surface2
+            ;;
+    esac
+}
+
+setup_colors
+
+# Detect terminal width
+get_term_width() {
+    local cols=""
+    if [[ -t 1 ]] && command -v stty >/dev/null 2>&1; then
+        local sz
+        sz=$(stty size 2>/dev/null || true)
+        cols="${sz##* }"
+    fi
+    if [[ -z "$cols" || ! "$cols" =~ ^[0-9]+$ || "$cols" -eq 0 ]]; then
+        cols="${COLUMNS:-64}"
+    fi
+    echo "$cols"
+}
+
+TERM_COLS=$(get_term_width)
+if [[ "$COMPACT_MODE" == "auto" ]]; then
+    if (( TERM_COLS < 56 )); then
+        COMPACT="true"
+    else
+        COMPACT="false"
+    fi
+elif [[ "$COMPACT_MODE" == "true" ]]; then
+    COMPACT="true"
+else
+    COMPACT="false"
+fi
+
+# Box width clamped between 42 and 72
+BOX_W=$(( TERM_COLS - 2 ))
+(( BOX_W < 42 )) && BOX_W=42
+(( BOX_W > 72 )) && BOX_W=72
+INNER_W=$(( BOX_W - 2 ))
+
+# Strip ANSI sequences to measure visible length
+visible_len() {
+    local stripped
+    stripped=$(printf '%s' "$1" | sed -E $'s/\033\\[[0-9;]*[a-zA-Z]//g')
+    echo "${#stripped}"
+}
+
+# Print a boxed line padded to INNER_W
+box_line() {
+    local content="$1"
+    local vlen pad
+    vlen=$(visible_len "$content")
+    pad=$(( INNER_W - vlen ))
+    (( pad < 0 )) && pad=0
+    printf '%s│%s %s%*s %s│%s\n' \
+        "$C_BORDER" "$C_RESET" \
+        "$content" "$(( pad > 2 ? pad - 2 : 0 ))" "" \
+        "$C_BORDER" "$C_RESET"
+}
+
+# Adjust INNER_W padding math:
+# Format above adds 1 space left and 1 space right -> total overhead = 2 spaces.
+# So inner content max width is INNER_W - 2.
+CONTENT_W=$(( INNER_W - 2 ))
+
+box_top() {
+    local line
+    printf -v line '%*s' "$INNER_W" ''
+    line=${line// /─}
+    printf '%s╭%s╮%s\n' "$C_BORDER" "$line" "$C_RESET"
+}
+
+box_sep() {
+    local title="${1:-}"
+    if [[ -z "$title" ]]; then
+        local line
+        printf -v line '%*s' "$INNER_W" ''
+        line=${line// /─}
+        printf '%s├%s┤%s\n' "$C_BORDER" "$line" "$C_RESET"
+    else
+        local tlen=$(( ${#title} + 2 ))
+        local rlen=$(( INNER_W - 2 - tlen ))
+        (( rlen < 1 )) && rlen=1
+        local rline
+        printf -v rline '%*s' "$rlen" ''
+        rline=${rline// /─}
+        printf '%s├── %s%s%s %s%s┤%s\n' \
+            "$C_BORDER" "$C_BOLD$C_PRIMARY" "$title" "$C_RESET$C_BORDER" "$rline" "$C_BORDER" "$C_RESET"
+    fi
+}
+
+box_bottom() {
+    local line
+    printf -v line '%*s' "$INNER_W" ''
+    line=${line// /─}
+    printf '%s╰%s╯%s\n' "$C_BORDER" "$line" "$C_RESET"
+}
+
+# Greeting & user
+get_greeting() {
+    local hour
+    hour=$(date +%H)
+    hour=$((10#$hour))
+    if (( hour >= 5 && hour < 12 )); then
+        echo "Good morning"
+    elif (( hour >= 12 && hour < 17 )); then
+        echo "Good afternoon"
+    elif (( hour >= 17 && hour < 22 )); then
+        echo "Good evening"
+    else
+        echo "Good night"
+    fi
+}
+
+DISPLAY_USER="${USER_NAME:-${USER:-$(whoami 2>/dev/null || echo termux)}}"
+GREETING=$(get_greeting)
+NOW_STR=$(date +"%a, %b %d • %H:%M")
+
+# System info collectors
+get_device_info() {
+    if command -v getprop >/dev/null 2>&1; then
+        local brand model ver
+        brand=$(getprop ro.product.brand 2>/dev/null)
+        model=$(getprop ro.product.model 2>/dev/null)
+        ver=$(getprop ro.build.version.release 2>/dev/null)
+        if [[ -n "$model" ]]; then
+            local dev="${brand:+$brand }${model}"
+            [[ -n "$ver" ]] && dev="${dev} (Android ${ver})"
+            echo "$dev"
+            return
+        fi
+    fi
+    uname -n 2>/dev/null || echo "Termux"
+}
+
+get_uptime() {
+    if [[ -r /proc/uptime ]]; then
+        awk '{
+            s = int($1);
+            d = int(s / 86400);
+            h = int((s % 86400) / 3600);
+            m = int((s % 3600) / 60);
+            if (d > 0) printf "%dd %dh %dm", d, h, m;
+            else if (h > 0) printf "%dh %dm", h, m;
+            else printf "%dm", m;
+        }' /proc/uptime
+    elif command -v uptime >/dev/null 2>&1; then
+        uptime | awk -F'up ' '{
+            split($2, a, ",[[:space:]]*[0-9]+ user");
+            gsub(/^[[:space:]]+|[[:space:],]+$/, "", a[1]);
+            if (a[1] != "") print a[1];
+            else print "n/a";
+        }'
+    else
+        echo "n/a"
+    fi
+}
+
+get_pkg_count() {
+    local status_file="${PREFIX:-/data/data/com.termux/files/usr}/var/lib/dpkg/status"
+    if [[ -r "$status_file" ]]; then
+        grep -c '^Status: install ok installed' "$status_file" 2>/dev/null || echo "0"
+    elif command -v dpkg-query >/dev/null 2>&1; then
+        dpkg-query -f '.\n' -W 2>/dev/null | wc -l | tr -d ' '
+    else
+        echo "n/a"
+    fi
+}
+
+get_shell_info() {
+    local sh_name
+    sh_name="${SHELL##*/}"
+    if [[ "$sh_name" == "bash" && -n "${BASH_VERSION:-}" ]]; then
+        echo "bash ${BASH_VERSION%%(*}"
+    else
+        echo "${sh_name:-sh}"
+    fi
+}
+
+get_memory_stats() {
+    if [[ -r /proc/meminfo ]]; then
+        awk '
+            /^MemTotal:/     { total = $2 }
+            /^MemAvailable:/ { avail = $2 }
+            END {
+                if (total > 0) {
+                    used = total - avail;
+                    pct = int((used * 100) / total + 0.5);
+                    printf "%.1f %.1f %d", used/1048576, total/1048576, pct;
+                }
+            }
+        ' /proc/meminfo
+    fi
+}
+
+get_storage_stats() {
+    df -Pk "$HOME" 2>/dev/null | awk 'NR==2 {
+        total_g = $2 / 1048576;
+        used_g  = $3 / 1048576;
+        pct     = $5;
+        gsub(/%/, "", pct);
+        printf "%.1f %.1f %d", used_g, total_g, pct;
+    }'
+}
+
+get_battery_pct() {
+    [[ "$SHOW_BATTERY" == "false" ]] && return 0
+    if [[ -r /sys/class/power_supply/battery/capacity ]]; then
+        cat /sys/class/power_supply/battery/capacity 2>/dev/null
+    elif command -v termux-battery-status >/dev/null 2>&1; then
+        timeout 1 termux-battery-status 2>/dev/null | awk -F: '/percentage/ { gsub(/[^0-9]/, "", $2); print $2; exit }'
+    fi
+}
+
+# Build a color-coded progress bar
+make_bar() {
+    local pct="$1"
+    local width="$2"
+    (( pct < 0 )) && pct=0
+    (( pct > 100 )) && pct=100
+
+    local filled=$(( (pct * width + 50) / 100 ))
+    (( filled > width )) && filled="$width"
+    local empty=$(( width - filled ))
+
+    local bar_color="$C_GOOD"
+    if (( pct >= 90 )); then
+        bar_color="$C_CRIT"
+    elif (( pct >= 70 )); then
+        bar_color="$C_WARN"
+    fi
+
+    local f_str="" e_str=""
+    if (( filled > 0 )); then
+        printf -v f_str '%*s' "$filled" ''
+        f_str=${f_str// /█}
+    fi
+    if (( empty > 0 )); then
+        printf -v e_str '%*s' "$empty" ''
+        e_str=${e_str// /░}
+    fi
+
+    printf '%s%s%s%s%s' "$bar_color" "$f_str" "$C_DIM$C_BORDER" "$e_str" "$C_RESET"
+}
+
+kv_line() {
+    local label="$1"
+    local value="$2"
+    local lwidth=10
+    printf '%s%-*s%s %s%s%s' "$C_SECONDARY" "$lwidth" "$label" "$C_RESET" "$C_TEXT" "$value" "$C_RESET"
+}
+
+# Collect metrics
+DEVICE_INFO=$(get_device_info)
+KERNEL_INFO=$(uname -srm 2>/dev/null || echo "Linux")
+UPTIME_INFO=$(get_uptime)
+PKG_COUNT=$(get_pkg_count)
+SHELL_INFO=$(get_shell_info)
+MEM_STATS=$(get_memory_stats)
+DISK_STATS=$(get_storage_stats)
+BAT_PCT=$(get_battery_pct)
+
+# Render Dashboard
+echo ""
+box_top
+
+if [[ "$SHOW_BANNER" == "true" && "$COMPACT" == "false" ]]; then
+    box_line "${C_BOLD}${C_PRIMARY}  _____                               ${C_RESET}"
+    box_line "${C_BOLD}${C_PRIMARY} |_   _|__ _ __ _ __ ___  _   ___  __ ${C_RESET}"
+    box_line "${C_BOLD}${C_PRIMARY}   | |/ _ \\ '__| '_ \` _ \\| | | \\ \\/ / ${C_RESET}"
+    box_line "${C_BOLD}${C_PRIMARY}   | |  __/ |  | | | | | | |_| |>  <  ${C_RESET}"
+    box_line "${C_BOLD}${C_PRIMARY}   |_|\\___|_|  |_| |_| |_|\\__,_/_/\\_\\ ${C_RESET}"
+    box_sep
+fi
+
+# Greeting header
+box_line "${C_BOLD}${C_ACCENT}${GREETING}, ${C_PRIMARY}${DISPLAY_USER}!${C_RESET}  ${C_DIM}${NOW_STR}${C_RESET}"
+
+# System section
+box_sep "System"
+box_line "$(kv_line "Device" "$DEVICE_INFO")"
+if [[ "$COMPACT" == "false" ]]; then
+    box_line "$(kv_line "Kernel" "$KERNEL_INFO")"
+fi
+box_line "$(kv_line "Shell" "${SHELL_INFO}  ${C_DIM}•${C_RESET}  ${C_SECONDARY}Pkgs${C_RESET} ${C_TEXT}${PKG_COUNT}${C_RESET}")"
+box_line "$(kv_line "Uptime" "$UPTIME_INFO")"
+
+# Resources section
+box_sep "Resources"
+BAR_W=14
+(( CONTENT_W < 46 )) && BAR_W=10
+
+if [[ -n "$MEM_STATS" ]]; then
+    read -r m_used m_total m_pct <<< "$MEM_STATS"
+    m_bar=$(make_bar "$m_pct" "$BAR_W")
+    box_line "$(printf '%s%-8s%s [%s] %s%3d%%%s %s(%s/%sG)%s' \
+        "$C_SECONDARY" "Memory" "$C_RESET" "$m_bar" "$C_TEXT" "$m_pct" "$C_RESET" "$C_DIM" "$m_used" "$m_total" "$C_RESET")"
+fi
+
+if [[ -n "$DISK_STATS" ]]; then
+    read -r d_used d_total d_pct <<< "$DISK_STATS"
+    d_bar=$(make_bar "$d_pct" "$BAR_W")
+    box_line "$(printf '%s%-8s%s [%s] %s%3d%%%s %s(%s/%sG)%s' \
+        "$C_SECONDARY" "Storage" "$C_RESET" "$d_bar" "$C_TEXT" "$d_pct" "$C_RESET" "$C_DIM" "$d_used" "$d_total" "$C_RESET")"
+fi
+
+if [[ -n "$BAT_PCT" && "$BAT_PCT" =~ ^[0-9]+$ ]]; then
+    b_bar=$(make_bar "$BAT_PCT" "$BAR_W")
+    box_line "$(printf '%s%-8s%s [%s] %s%3d%%%s' \
+        "$C_SECONDARY" "Battery" "$C_RESET" "$b_bar" "$C_TEXT" "$BAT_PCT" "$C_RESET")"
+fi
+
+# Optional custom note
+if [[ -n "$CUSTOM_NOTE" ]]; then
+    box_sep "Note"
+    box_line "${C_TEXT}${CUSTOM_NOTE}${C_RESET}"
+fi
+
+# Quick tips
+if [[ "$SHOW_TIPS" == "true" ]]; then
+    box_sep "Quick Commands"
+    if [[ "$COMPACT" == "true" ]]; then
+        box_line "${C_GOOD}▸${C_RESET} ${C_TEXT}pkg up${C_RESET} ${C_DIM}•${C_RESET} ${C_TEXT}pkg search <q>${C_RESET}"
+    else
+        box_line "${C_GOOD}▸${C_RESET} ${C_TEXT}pkg up${C_RESET} ${C_DIM}(update)${C_RESET}   ${C_GOOD}▸${C_RESET} ${C_TEXT}termux-welcome -c${C_RESET} ${C_DIM}(compact)${C_RESET}"
+    fi
+fi
+
+box_bottom
+echo ""
