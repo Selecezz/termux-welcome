@@ -262,18 +262,222 @@ test_banner() {
     assert_le "$(printf '%s\n' "$sym_out" | max_visible_width)" 56 "unsupported symbols stay <= 56 cols"
 }
 
+test_platform() {
+    echo "=== Task 3: lib/platform.sh ==="
+    if [[ ! -f "${REPO_ROOT}/lib/platform.sh" ]]; then
+        fail "lib/platform.sh exists"
+        return 1
+    fi
+
+    # shellcheck disable=SC1091
+    source "${REPO_ROOT}/lib/platform.sh"
+
+    local tmpdir=""
+    tmpdir=$(mktemp -d)
+
+    # 1. Mocked Termux
+    local bin_t="${tmpdir}/bin_termux"
+    mkdir -p "$bin_t"
+    cat > "${bin_t}/getprop" <<'EOF'
+#!/usr/bin/env bash
+case "$1" in
+    ro.product.model) echo "Pixel 9 Pro" ;;
+    ro.build.version.release) echo "15" ;;
+esac
+EOF
+    cat > "${bin_t}/hostname" <<'EOF'
+#!/usr/bin/env bash
+echo "localhost"
+EOF
+    cat > "${bin_t}/uname" <<'EOF'
+#!/usr/bin/env bash
+case "$1" in
+    -m) echo "aarch64" ;;
+    -r) echo "6.1.75-android14" ;;
+    -s) echo "Linux" ;;
+    -n) echo "localhost" ;;
+esac
+EOF
+    cat > "${bin_t}/dpkg" <<'EOF'
+#!/usr/bin/env bash
+printf 'ii  bash 5.2\nii  chafa 1.14\nii  git 2.45\n'
+EOF
+    chmod +x "${bin_t}"/*
+
+    local t_plat="" t_host="" t_dev="" t_os="" t_kern="" t_pkgs=""
+    t_plat=$(WELCOME_PLATFORM_OVERRIDE="termux" detect_platform)
+    t_host=$(PATH="${bin_t}:${PATH}" WELCOME_PLATFORM_OVERRIDE="termux" get_user_host "selecezz")
+    t_dev=$(PATH="${bin_t}:${PATH}" WELCOME_PLATFORM_OVERRIDE="termux" get_device)
+    t_os=$(PATH="${bin_t}:${PATH}" WELCOME_PLATFORM_OVERRIDE="termux" get_os)
+    t_kern=$(PATH="${bin_t}:${PATH}" WELCOME_PLATFORM_OVERRIDE="termux" get_kernel)
+    t_pkgs=$(PATH="${bin_t}:${PATH}" WELCOME_PLATFORM_OVERRIDE="termux" get_packages)
+
+    assert_eq "$t_plat" "termux" "detect_platform termux"
+    assert_eq "$t_host" "selecezz@termux" "Termux localhost maps to user@termux"
+    assert_eq "$t_dev" "Pixel 9 Pro" "Termux get_device uses getprop model"
+    assert_eq "$t_os" "Android 15 (aarch64)" "Termux get_os uses Android release + arch"
+    assert_eq "$t_kern" "6.1.75" "get_kernel strips suffix"
+    assert_contains "$t_pkgs" "(dpkg)" "Termux get_packages detects dpkg"
+
+    # 2. Mocked macOS
+    local bin_m="${tmpdir}/bin_macos"
+    mkdir -p "$bin_m"
+    local now_s=""
+    now_s=$(date +%s)
+    local boot_s=$(( now_s - 90061 )) # 1d 1h 1m 1s ago
+    cat > "${bin_m}/uname" <<'EOF'
+#!/usr/bin/env bash
+case "$1" in
+    -s) echo "Darwin" ;;
+    -m) echo "arm64" ;;
+    -r) echo "24.2.0" ;;
+    -n) echo "MacBookPro.local" ;;
+esac
+EOF
+    cat > "${bin_m}/hostname" <<'EOF'
+#!/usr/bin/env bash
+echo "MacBookPro"
+EOF
+    cat > "${bin_m}/sw_vers" <<'EOF'
+#!/usr/bin/env bash
+echo "15.2"
+EOF
+    cat > "${bin_m}/sysctl" <<EOF
+#!/usr/bin/env bash
+case "\$2" in
+    hw.model) echo "Mac15,6" ;;
+    hw.memsize) echo "17179869184" ;;
+    kern.boottime) echo "{ sec = ${boot_s}, usec = 0 } Thu Dec  4 00:00:00 2026" ;;
+esac
+EOF
+    cat > "${bin_m}/pagesize" <<'EOF'
+#!/usr/bin/env bash
+echo "16384"
+EOF
+    cat > "${bin_m}/vm_stat" <<'EOF'
+#!/usr/bin/env bash
+cat <<'OUT'
+Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                               100000.
+Pages active:                             262144.
+Pages inactive:                            50000.
+Pages wired down:                         131072.
+Pages occupied by compressor:             131072.
+OUT
+EOF
+    cat > "${bin_m}/ipconfig" <<'EOF'
+#!/usr/bin/env bash
+[[ "$1" == "getifaddr" && "$2" == "en0" ]] && echo "192.168.1.42"
+EOF
+    cat > "${bin_m}/brew" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$2" == "--formula" ]]; then
+    printf 'chafa\ngit\nwget\n'
+elif [[ "$2" == "--cask" ]]; then
+    printf 'iterm2\n'
+else
+    printf 'chafa\ngit\nwget\niterm2\n'
+fi
+EOF
+    cat > "${bin_m}/df" <<'EOF'
+#!/usr/bin/env bash
+printf 'Filesystem Size Used Avail Capacity Mounted on\n/dev/disk3s1 460Gi 120Gi 340Gi 26%% /\n'
+EOF
+    cat > "${bin_m}/uptime" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "-p" ]]; then exit 1; fi
+echo "21:50  up 1 day,  1:01, 2 users, load averages: 1.2 1.1 1.0"
+EOF
+    chmod +x "${bin_m}"/*
+
+    local m_dev="" m_os="" m_up="" m_mem="" m_ip="" m_pkgs="" m_stor="" m_host=""
+    m_host=$(PATH="${bin_m}:${PATH}" WELCOME_PLATFORM_OVERRIDE="macos" get_user_host "alex")
+    m_dev=$(PATH="${bin_m}:${PATH}" WELCOME_PLATFORM_OVERRIDE="macos" get_device)
+    m_os=$(PATH="${bin_m}:${PATH}" WELCOME_PLATFORM_OVERRIDE="macos" get_os)
+    m_up=$(PATH="${bin_m}:${PATH}" WELCOME_PLATFORM_OVERRIDE="macos" get_uptime)
+    m_mem=$(PATH="${bin_m}:${PATH}" WELCOME_PLATFORM_OVERRIDE="macos" get_memory)
+    m_ip=$(PATH="${bin_m}:${PATH}" WELCOME_PLATFORM_OVERRIDE="macos" get_local_ip)
+    m_pkgs=$(PATH="${bin_m}:${PATH}" WELCOME_PLATFORM_OVERRIDE="macos" get_packages)
+    m_stor=$(PATH="${bin_m}:${PATH}" WELCOME_PLATFORM_OVERRIDE="macos" get_storage)
+
+    assert_eq "$m_host" "alex@MacBookPro" "macOS get_user_host uses hostname"
+    assert_eq "$m_dev" "Mac15,6" "macOS get_device uses sysctl hw.model"
+    assert_eq "$m_os" "macOS 15.2 (arm64)" "macOS get_os uses sw_vers + arch"
+    assert_eq "$m_up" "1d 1h 1m" "macOS get_uptime computes from kern.boottime"
+    assert_eq "$m_mem" "8.0G 16.0G 50" "macOS get_memory computes used/total/pct from vm_stat + memsize"
+    assert_eq "$m_ip" "192.168.1.42" "macOS get_local_ip uses ipconfig getifaddr en0"
+    assert_eq "$m_pkgs" "4 (brew)" "macOS get_packages counts brew formulas + casks"
+    assert_eq "$m_stor" "120Gi / 460Gi (26%)" "macOS get_storage parses df -Ph /"
+
+    # 3. Mocked Linux (Arch)
+    local bin_l="${tmpdir}/bin_linux"
+    mkdir -p "$bin_l"
+    cat > "${tmpdir}/os-release" <<'EOF'
+NAME="Arch Linux"
+PRETTY_NAME="Arch Linux"
+EOF
+    printf 'To Be Filled By O.E.M.\n' > "${tmpdir}/dmi_oem"
+    cat > "${bin_l}/uname" <<'EOF'
+#!/usr/bin/env bash
+case "$1" in
+    -s) echo "Linux" ;;
+    -m) echo "x86_64" ;;
+    -r) echo "6.11.2-arch1-1" ;;
+    -n) echo "archbox" ;;
+esac
+EOF
+    cat > "${bin_l}/pacman" <<EOF
+#!${BASH}
+printf 'base\nbash\nchafa\ngit\nvim\n'
+EOF
+    cat > "${bin_l}/ip" <<'EOF'
+#!/usr/bin/env bash
+echo "1.1.1.1 via 10.0.0.1 dev eth0 src 10.0.0.55 uid 1000"
+EOF
+    chmod +x "${bin_l}"/*
+
+    local l_os="" l_dev="" l_pkgs="" l_ip=""
+    l_os=$(PATH="${bin_l}:${PATH}" WELCOME_PLATFORM_OVERRIDE="linux" WELCOME_OS_RELEASE="${tmpdir}/os-release" get_os)
+    l_dev=$(PATH="${bin_l}:${PATH}" WELCOME_PLATFORM_OVERRIDE="linux" WELCOME_DMI_PRODUCT="${tmpdir}/dmi_oem" WELCOME_DT_MODEL="${tmpdir}/none" get_device)
+    l_pkgs=$(PATH="${bin_l}" WELCOME_PLATFORM_OVERRIDE="linux" get_packages)
+    l_ip=$(PATH="${bin_l}:${PATH}" WELCOME_PLATFORM_OVERRIDE="linux" get_local_ip)
+
+    assert_eq "$l_os" "Arch Linux (x86_64)" "Linux get_os parses PRETTY_NAME"
+    assert_eq "$l_dev" "archbox" "Linux get_device skips OEM placeholder and falls back to uname -n"
+    assert_eq "$l_pkgs" "5 (pacman)" "Linux get_packages counts pacman packages"
+    assert_eq "$l_ip" "10.0.0.55" "Linux get_local_ip extracts ip route src"
+
+    # 4. Graceful fallbacks with empty PATH
+    local f_ip="" f_pkgs="" f_stor="" f_up=""
+    f_ip=$(PATH="" WELCOME_PLATFORM_OVERRIDE="linux" get_local_ip 2>/dev/null)
+    f_pkgs=$(PATH="" WELCOME_PLATFORM_OVERRIDE="linux" get_packages 2>/dev/null)
+    f_stor=$(PATH="" WELCOME_PLATFORM_OVERRIDE="linux" get_storage 2>/dev/null)
+    f_up=$(PATH="" WELCOME_PLATFORM_OVERRIDE="linux" WELCOME_PROC_UPTIME="${tmpdir}/missing" get_uptime 2>/dev/null)
+
+    assert_eq "$f_ip" "127.0.0.1" "missing network tools fall back to 127.0.0.1"
+    assert_eq "$f_pkgs" "n/a" "missing package managers fall back to n/a"
+    assert_eq "$f_stor" "n/a" "missing df falls back to n/a"
+    assert_eq "$f_up" "unknown" "missing uptime tools fall back to unknown"
+
+    rm -rf "$tmpdir"
+}
+
 run_suite() {
     local filter="${1:-all}"
     case "$filter" in
         all)
             test_config
             test_banner
+            test_platform
             ;;
         config)
             test_config
             ;;
         banner)
             test_banner
+            ;;
+        platform)
+            test_platform
             ;;
         *)
             echo "Unknown test group: $filter" >&2
