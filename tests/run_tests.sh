@@ -462,6 +462,93 @@ EOF
     rm -rf "$tmpdir"
 }
 
+test_render() {
+    echo "=== Task 4: lib/render.sh ==="
+    if [[ ! -f "${REPO_ROOT}/lib/render.sh" ]]; then
+        fail "lib/render.sh exists"
+        return 1
+    fi
+
+    # shellcheck disable=SC1091
+    source "${REPO_ROOT}/lib/config.sh"
+    # shellcheck disable=SC1091
+    source "${REPO_ROOT}/lib/banner.sh"
+    # shellcheck disable=SC1091
+    source "${REPO_ROOT}/lib/platform.sh"
+    # shellcheck disable=SC1091
+    source "${REPO_ROOT}/lib/render.sh"
+
+    # Theme presets
+    local t="" prev=""
+    for t in cyan red green purple yellow white; do
+        load_theme_colors "$t"
+        if [[ -n "$C_LEFT" && -n "$C_RIGHT" ]]; then
+            pass "load_theme_colors sets colors for $t"
+        else
+            fail "load_theme_colors sets colors for $t"
+        fi
+    done
+
+    # PS1 Bash (including single-quote escaping)
+    local ps1_bash=""
+    ps1_bash=$(emit_ps1 "bash" "o'brien" "mybox" "cyan")
+    assert_contains "$ps1_bash" "export PS1=" "bash PS1 emits export PS1"
+    assert_contains "$ps1_bash" '\[' "bash PS1 uses \\[ readline guards"
+    assert_contains "$ps1_bash" '\w' "bash PS1 uses \\w cwd"
+    if ( eval "$ps1_bash" && [[ "$PS1" == *"o'brien"* && "$PS1" == *"mybox"* ]] ); then
+        pass "bash PS1 evaluates cleanly with single-quoted username"
+    else
+        fail "bash PS1 evaluates cleanly with single-quoted username"
+    fi
+
+    # PS1 Zsh (real ESC byte inside %{...%}, no literal \e, no \[)
+    local ps1_zsh=""
+    ps1_zsh=$(emit_ps1 "zsh" "o'brien" "macbook" "purple")
+    assert_contains "$ps1_zsh" "%{" "zsh PS1 uses %{...%} guards"
+    assert_contains "$ps1_zsh" "%~" "zsh PS1 uses %~ cwd"
+    assert_not_contains "$ps1_zsh" '\[' "zsh PS1 does not contain bash \\[ guards"
+    assert_not_contains "$ps1_zsh" '\e[' "zsh PS1 uses real ESC bytes instead of literal \\e["
+    if ( eval "$ps1_zsh" && [[ "$PS1" == *"o'brien"* && "$PS1" == *"macbook"* ]] ); then
+        pass "zsh PS1 evaluates cleanly with single-quoted username"
+    else
+        fail "zsh PS1 evaluates cleanly with single-quoted username"
+    fi
+
+    # Fallback pixel avatar when image missing
+    load_theme_colors "cyan"
+    local fb_out=""
+    fb_out=$(render_avatar "/nonexistent/avatar.jpg" 2>&1)
+    assert_contains "$fb_out" "╭" "fallback avatar has top rounded frame"
+    assert_contains "$fb_out" "╰" "fallback avatar has bottom rounded frame"
+    assert_le "$(printf '%s\n' "$fb_out" | max_visible_width)" 44 "fallback avatar fits <= 44 cols"
+
+    # Fallback pixel avatar when chafa unavailable
+    local fb_nochafa=""
+    fb_nochafa=$(WELCOME_DISABLE_CHAFA=1 render_avatar "${REPO_ROOT}/avatar.jpg" 2>&1)
+    assert_contains "$fb_nochafa" "╭" "no-chafa fallback renders framed pixel avatar"
+    assert_le "$(printf '%s\n' "$fb_nochafa" | max_visible_width)" 44 "no-chafa fallback fits <= 44 cols"
+
+    # Full dashboard width checks across name lengths
+    local DISPLAY_NAME="SELECEZZ"
+    local USERNAME="selecezz"
+    local AVATAR_PATH="${REPO_ROOT}/avatar.jpg"
+    local THEME_COLOR="cyan"
+    local dash_default=""
+    dash_default=$(render_dashboard)
+    assert_le "$(printf '%s\n' "$dash_default" | max_visible_width)" 53 "default SELECEZZ dashboard fits <= 53 cols"
+    assert_contains "$(printf '%s\n' "$dash_default" | strip_ansi)" "Packages" "dashboard prints all stat rows"
+
+    DISPLAY_NAME="ABCDEFGHIJKL"
+    local dash_12=""
+    dash_12=$(render_dashboard)
+    assert_le "$(printf '%s\n' "$dash_12" | max_visible_width)" 56 "12-char dashboard fits <= 56 cols"
+
+    DISPLAY_NAME="SUPERLONGUSERNAME1"
+    local dash_long=""
+    dash_long=$(render_dashboard)
+    assert_le "$(printf '%s\n' "$dash_long" | max_visible_width)" 56 "long-name dashboard fits <= 56 cols"
+}
+
 run_suite() {
     local filter="${1:-all}"
     case "$filter" in
@@ -469,6 +556,7 @@ run_suite() {
             test_config
             test_banner
             test_platform
+            test_render
             ;;
         config)
             test_config
@@ -478,6 +566,9 @@ run_suite() {
             ;;
         platform)
             test_platform
+            ;;
+        render)
+            test_render
             ;;
         *)
             echo "Unknown test group: $filter" >&2
