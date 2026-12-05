@@ -187,14 +187,93 @@ EOF
     rm -rf "$tmpdir"
 }
 
+test_banner() {
+    echo "=== Task 2: lib/banner.sh ==="
+    if [[ ! -f "${REPO_ROOT}/lib/banner.sh" ]]; then
+        fail "lib/banner.sh exists"
+        return 1
+    fi
+
+    # shellcheck disable=SC1091
+    source "${REPO_ROOT}/lib/banner.sh"
+
+    local c_lb=$'\e[1;91m'
+    local c_rb=$'\e[1;96m'
+    local c_l=$'\e[91m'
+    local c_r=$'\e[96m'
+    local c_rst=$'\e[0m'
+
+    # Exact SELECEZZ match
+    local out=""
+    out=$(render_banner "SELECEZZ" "$c_lb" "$c_rb" "$c_l" "$c_r" "$c_rst")
+    local clean=""
+    clean=$(printf '%s\n' "$out" | strip_ansi)
+    assert_contains "$clean" "▄▀▀ █▀▀ █   █▀▀ █▀▀ █▀▀ ▀▀█ ▀▀█" "SELECEZZ row 1 matches signature block art"
+    assert_contains "$clean" "▀▀▄ █▀▀ █   █▀▀ █   █▀▀ ▄▀  ▄▀ " "SELECEZZ row 2 matches signature block art"
+    assert_contains "$clean" "▀▀▀ ▀▀▀ ▀▀▀ ▀▀▀ ▀▀▀ ▀▀▀ ▀▀▀ ▀▀▀" "SELECEZZ row 3 matches signature block art"
+    assert_le "$(printf '%s\n' "$out" | max_visible_width)" 42 "SELECEZZ banner fits <= 42 cols"
+
+    # Every supported glyph (A-Z, 0-9, -, _, space) has width 3 on all 3 rows
+    local charset="ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_ "
+    local idx=0
+    local bad_glyphs=0
+    local ch="" row=1 g=""
+    while (( idx < ${#charset} )); do
+        ch="${charset:$idx:1}"
+        for row in 1 2 3; do
+            g=$(banner_glyph_row "$ch" "$row")
+            if (( ${#g} != 3 )); then
+                fail "glyph '$ch' row $row width is 3 (got ${#g}: [$g])"
+                bad_glyphs=$((bad_glyphs + 1))
+            fi
+        done
+        idx=$((idx + 1))
+    done
+    assert_eq "$bad_glyphs" "0" "all 39 glyphs are exact 3x3 cells"
+
+    # Lowercase + digits + symbols
+    local mixed_out=""
+    mixed_out=$(render_banner "dev-09_x" "$c_lb" "$c_rb" "$c_l" "$c_r" "$c_rst")
+    local line_count=""
+    line_count=$(printf '%s\n' "$mixed_out" | wc -l | tr -d ' ')
+    assert_eq "$line_count" "3" "dev-09_x renders 3 block-letter lines"
+    assert_le "$(printf '%s\n' "$mixed_out" | max_visible_width)" 42 "dev-09_x fits <= 42 cols"
+
+    # 12-char boundary
+    local max12=""
+    max12=$(render_banner "ABCDEFGHIJKL" "$c_lb" "$c_rb" "$c_l" "$c_r" "$c_rst")
+    line_count=$(printf '%s\n' "$max12" | wc -l | tr -d ' ')
+    assert_eq "$line_count" "3" "12-char name renders 3 block-letter lines"
+    assert_le "$(printf '%s\n' "$max12" | max_visible_width)" 52 "12-char banner fits <= 52 cols"
+    assert_eq "$(banner_divider_width "ABCDEFGHIJKL")" "48" "12-char divider width expands to 48"
+
+    # >12-char fallback header
+    local long_out=""
+    long_out=$(render_banner "SUPERLONGUSERNAME1" "$c_lb" "$c_rb" "$c_l" "$c_r" "$c_rst")
+    local long_clean=""
+    long_clean=$(printf '%s\n' "$long_out" | strip_ansi)
+    assert_contains "$long_clean" "✦" "long name uses styled fallback header"
+    assert_contains "$long_clean" "SUPERLONGUSERNAME1" "long name preserves text"
+    assert_le "$(printf '%s\n' "$long_out" | max_visible_width)" 52 "long name fallback fits <= 52 cols"
+
+    # Unsupported symbols never crash and stay within width
+    local sym_out=""
+    sym_out=$(render_banner "A!@#B" "$c_lb" "$c_rb" "$c_l" "$c_r" "$c_rst")
+    assert_le "$(printf '%s\n' "$sym_out" | max_visible_width)" 56 "unsupported symbols stay <= 56 cols"
+}
+
 run_suite() {
     local filter="${1:-all}"
     case "$filter" in
         all)
             test_config
+            test_banner
             ;;
         config)
             test_config
+            ;;
+        banner)
+            test_banner
             ;;
         *)
             echo "Unknown test group: $filter" >&2
