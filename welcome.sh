@@ -1,37 +1,190 @@
 #!/usr/bin/env bash
-# welcome.sh - Sleek Neofetch-style Termux welcome dashboard (56-60 cols)
+# welcome.sh - Stacked Termux startup dashboard with TrueColor avatar & auto-sync (< 54 cols)
 
 set -u
 
-# Matching two-line PS1 prompt snippet (icy light-blue & crisp white):
+# Matching two-line PS1 prompt snippet (vibrant red & cyan):
 # ╭─[selecezz@termux]-[~]
 # ╰─❯
-PROMPT_PS1='\[\e[38;5;117m\]╭─[\[\e[97m\]selecezz@termux\[\e[38;5;117m\]]-[\[\e[97m\]\w\[\e[38;5;117m\]]\n╰─\[\e[97m\]❯ \[\e[0m\]'
+PROMPT_PS1='\[\e[96m\]╭─[\[\e[1;91m\]selecezz\[\e[97m\]@\[\e[96m\]termux\[\e[96m\]]-[\[\e[97m\]\w\[\e[96m\]]\n╰─\[\e[1;91m\]❯ \[\e[0m\]'
 
 if [[ "${1:-}" == "--ps1" ]]; then
     printf "export PS1='%s'\n" "$PROMPT_PS1"
     exit 0
 fi
 
-# ANSI Palette (icy light-blue, cyan, crisp white, muted divider, black avatar bg)
-C_ICE=$'\e[38;5;117m'
-C_ICE_BOLD=$'\e[1;38;5;117m'
+# Resolve actual repository directory (follows ~/welcome.sh symlink -> ~/termux-welcome)
+resolve_repo_dir() {
+    local src="${BASH_SOURCE[0]}"
+    if command -v readlink >/dev/null 2>&1; then
+        local real=""
+        real=$(readlink -f "$src" 2>/dev/null || true)
+        [[ -n "$real" ]] && src="$real"
+    fi
+    local dir=""
+    dir="$(cd "$(dirname "$src")" 2>/dev/null && pwd)"
+    if [[ -d "${dir}/.git" || -f "${dir}/avatar.jpg" ]]; then
+        printf '%s' "$dir"
+    elif [[ -d "${HOME}/termux-welcome" ]]; then
+        printf '%s' "${HOME}/termux-welcome"
+    else
+        printf '%s' "$dir"
+    fi
+}
+
+REPO_DIR="$(resolve_repo_dir)"
+AVATAR_FILE="${WELCOME_AVATAR:-${REPO_DIR}/avatar.jpg}"
+
+# Optional manual foreground update: bash ~/welcome.sh --update
+if [[ "${1:-}" == "--update" ]]; then
+    if [[ -d "${REPO_DIR}/.git" ]] && command -v git >/dev/null 2>&1; then
+        if command -v flock >/dev/null 2>&1; then
+            flock -w 5 "${REPO_DIR}/.git/.welcome-sync.lock" git -C "$REPO_DIR" pull --ff-only
+        else
+            git -C "$REPO_DIR" pull --ff-only
+        fi
+    else
+        echo "Error: git repository not found at ${REPO_DIR}" >&2
+        exit 1
+    fi
+    exit 0
+fi
+
+# Silent, non-blocking auto-update on launch (3-second timeout; never slows offline startup)
+auto_update_repo() {
+    [[ -n "${WELCOME_NO_AUTO_UPDATE:-}" ]] && return 0
+    [[ -d "${REPO_DIR}/.git" ]] || return 0
+    command -v git >/dev/null 2>&1 || return 0
+    (
+        local -a cmd=(git -C "$REPO_DIR" pull --ff-only --quiet)
+        command -v timeout >/dev/null 2>&1 && cmd=(timeout 3 "${cmd[@]}")
+        command -v flock >/dev/null 2>&1 && cmd=(flock -n "${REPO_DIR}/.git/.welcome-sync.lock" "${cmd[@]}")
+        GIT_TERMINAL_PROMPT=0 "${cmd[@]}" </dev/null >/dev/null 2>&1 || true
+    ) </dev/null >/dev/null 2>&1 &
+}
+
+auto_update_repo
+
+# ANSI Palette (vibrant red, bright cyan, crisp white, muted gray)
+C_RED=$'\e[91m'
+C_RED_BOLD=$'\e[1;91m'
 C_CYAN=$'\e[96m'
+C_CYAN_BOLD=$'\e[1;96m'
 C_WHITE=$'\e[97m'
 C_DIM=$'\e[38;5;240m'
 C_BG_BLK=$'\e[40m'
 C_RESET=$'\e[0m'
 
-# Truncate string to keep total horizontal width <= 58 columns
-# Left box (15) + gap (2) + label prefix "Packages: " (10) + max value (30) = 57 cols
+# Keep all stat rows strictly under 54 visible columns:
+# Left indent (2) + label (8) + " : " (3) + max value (34) = 47 cols max
 fit_val() {
     local str="$1"
-    local max=30
+    local max=34
     if (( ${#str} > max )); then
         printf '%s…' "${str:0:$((max - 1))}"
     else
         printf '%s' "$str"
     fi
+}
+
+repeat_char() {
+    local ch="$1"
+    local count="$2"
+    local out=""
+    (( count > 0 )) && { printf -v out '%*s' "$count" ''; out=${out// /$ch}; }
+    printf '%s' "$out"
+}
+
+# Render avatar.jpg inside a centered red/cyan rounded frame (<= 42 cols wide)
+render_avatar() {
+    local img_path="$AVATAR_FILE"
+
+    # Fallback check: auto-install chafa if missing (with timeout so offline startup never hangs)
+    if [[ -f "$img_path" ]] && ! command -v chafa >/dev/null 2>&1; then
+        if command -v pkg >/dev/null 2>&1 && [[ -z "${WELCOME_NO_AUTO_INSTALL:-}" ]]; then
+            if command -v timeout >/dev/null 2>&1; then
+                timeout 25 pkg install -y chafa </dev/null >/dev/null 2>&1 || true
+            else
+                pkg install -y chafa </dev/null >/dev/null 2>&1 || true
+            fi
+        fi
+    fi
+
+    if [[ -f "$img_path" ]] && command -v chafa >/dev/null 2>&1; then
+        local raw_output=""
+        raw_output=$(chafa --probe=off --format symbols --symbols block --colors full --size 36x18 --animate off "$img_path" 2>/dev/null \
+            || chafa --format symbols --symbols block --colors full --size 36x18 --animate off "$img_path" 2>/dev/null || true)
+
+        if [[ -n "$raw_output" ]]; then
+            printf '%s\n' "$raw_output" | awk \
+                -v red="$C_RED" \
+                -v cyan="$C_CYAN" \
+                -v rst="$C_RESET" '
+                function rep(ch, n,    s, i) {
+                    s = ""
+                    for (i = 0; i < n; i++) s = s ch
+                    return s
+                }
+                {
+                    gsub(/\r/, "")
+                    gsub(/\033\[\?25[lh]/, "")
+                    if ($0 == "") next
+                    plain = $0
+                    gsub(/\033\[[0-9;?]*[ -\/]*[@-~]/, "", plain)
+                    w = length(plain)
+                    if (w == 0) next
+                    n++
+                    lines[n] = $0
+                    widths[n] = w
+                    if (w > max_w) max_w = w
+                }
+                END {
+                    if (n == 0 || max_w == 0) exit 1
+                    frame_w = max_w + 2
+                    pad_left = 2 + int((40 - frame_w) / 2)
+                    if (pad_left < 2) pad_left = 2
+                    indent = rep(" ", pad_left)
+                    half_l = int(max_w / 2)
+                    half_r = max_w - half_l
+                    bar_l = rep("─", half_l)
+                    bar_r = rep("─", half_r)
+
+                    printf "%s%s╭%s%s%s╮%s\n", indent, red, bar_l, cyan, bar_r, rst
+                    for (i = 1; i <= n; i++) {
+                        rpad = (widths[i] < max_w) ? rep(" ", max_w - widths[i]) : ""
+                        printf "%s%s│%s%s%s%s%s│%s\n", indent, red, rst, lines[i], rst, rpad, cyan, rst
+                    }
+                    printf "%s%s╰%s%s%s╯%s\n", indent, red, bar_l, cyan, bar_r, rst
+                }
+            ' && return 0
+        fi
+    fi
+
+    # Clean fallback frame when avatar.jpg is absent or chafa isn't available yet
+    local fb_w=36
+    local fb_indent="   "
+    local fb_bar_l="" fb_bar_r=""
+    fb_bar_l=$(repeat_char '─' 18)
+    fb_bar_r=$(repeat_char '─' 18)
+    local fb_note="Place avatar.jpg in ~/termux-welcome"
+    if [[ -f "$img_path" ]] && ! command -v chafa >/dev/null 2>&1; then
+        fb_note="Run: pkg install -y chafa"
+    fi
+    local note_pad_l=$(( (fb_w - ${#fb_note}) / 2 ))
+    (( note_pad_l < 0 )) && note_pad_l=0
+    local note_pad_r=$(( fb_w - ${#fb_note} - note_pad_l ))
+    (( note_pad_r < 0 )) && note_pad_r=0
+    local np_l="" np_r=""
+    np_l=$(repeat_char ' ' "$note_pad_l")
+    np_r=$(repeat_char ' ' "$note_pad_r")
+
+    printf '%s%s╭%s%s%s╮%s\n' "$fb_indent" "$C_RED" "$fb_bar_l" "$C_CYAN" "$fb_bar_r" "$C_RESET"
+    printf '%s%s│%s%s                                    %s%s│%s\n' "$fb_indent" "$C_RED" "$C_BG_BLK" "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET"
+    printf '%s%s│%s%s        %s✦%s   %s★ ──────── ★%s   %s✦%s        %s%s│%s\n' "$fb_indent" "$C_RED" "$C_BG_BLK" "$C_CYAN" "$C_CYAN_BOLD" "$C_CYAN" "$C_RED_BOLD" "$C_CYAN" "$C_CYAN_BOLD" "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET"
+    printf '%s%s│%s%s                                    %s%s│%s\n' "$fb_indent" "$C_RED" "$C_BG_BLK" "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET"
+    printf '%s%s│%s%s%s%s%s%s%s│%s\n' "$fb_indent" "$C_RED" "$C_BG_BLK" "$C_DIM" "$np_l" "${fb_note:0:$fb_w}" "$np_r" "$C_RESET" "$C_CYAN" "$C_RESET"
+    printf '%s%s│%s%s                                    %s%s│%s\n' "$fb_indent" "$C_RED" "$C_BG_BLK" "$C_CYAN" "$C_RESET" "$C_CYAN" "$C_RESET"
+    printf '%s%s╰%s%s%s╯%s\n' "$fb_indent" "$C_RED" "$fb_bar_l" "$C_CYAN" "$fb_bar_r" "$C_RESET"
 }
 
 # --- System Collectors ---
@@ -71,8 +224,7 @@ get_uptime() {
         up=$(awk '{s=int($1); d=int(s/86400); h=int((s%86400)/3600); m=int((s%3600)/60); printf "%dd %dh %dm", d, h, m}' /proc/uptime)
     fi
     [[ -z "$up" ]] && up="unknown"
-    # Compact units only if string would exceed 30 cols
-    if (( ${#up} > 30 )); then
+    if (( ${#up} > 34 )); then
         up=$(printf '%s' "$up" | sed -E 's/ weeks?/w/g; s/ days?/d/g; s/ hours?/h/g; s/ minutes?/m/g; s/,//g')
     fi
     echo "$up"
@@ -103,9 +255,9 @@ make_mem_bar() {
     (( filled > width )) && filled=$width
     local empty=$(( width - filled ))
     local f_str="" e_str=""
-    (( filled > 0 )) && { printf -v f_str '%*s' "$filled" ''; f_str=${f_str// /█}; }
-    (( empty > 0 ))  && { printf -v e_str '%*s' "$empty" '';  e_str=${e_str// /░}; }
-    printf '%s[%s%s%s%s]%s' "$C_ICE" "$C_CYAN" "$f_str" "$C_DIM" "$e_str" "$C_ICE"
+    f_str=$(repeat_char '█' "$filled")
+    e_str=$(repeat_char '░' "$empty")
+    printf '%s[%s%s%s%s]%s' "$C_CYAN" "$C_RED" "$f_str" "$C_DIM" "$e_str" "$C_CYAN"
 }
 
 get_storage() {
@@ -158,51 +310,28 @@ else
     VAL_MEM="${C_WHITE}n/a${C_RESET}"
 fi
 
-# --- Left Column: 15-col x 10-row Minimalist • _ • Pixel Avatar ---
-AVATAR=(
-    "${C_ICE}╭─────────────╮${C_RESET}"
-    "${C_ICE}│${C_BG_BLK}             ${C_RESET}${C_ICE}│${C_RESET}"
-    "${C_ICE}│${C_BG_BLK}             ${C_RESET}${C_ICE}│${C_RESET}"
-    "${C_ICE}│${C_BG_BLK}${C_WHITE}  ▄█▄   ▄█▄  ${C_RESET}${C_ICE}│${C_RESET}"
-    "${C_ICE}│${C_BG_BLK}${C_WHITE}  ▀█▀   ▀█▀  ${C_RESET}${C_ICE}│${C_RESET}"
-    "${C_ICE}│${C_BG_BLK}             ${C_RESET}${C_ICE}│${C_RESET}"
-    "${C_ICE}│${C_BG_BLK}${C_WHITE}    ▀▄▄▄▀    ${C_RESET}${C_ICE}│${C_RESET}"
-    "${C_ICE}│${C_BG_BLK}             ${C_RESET}${C_ICE}│${C_RESET}"
-    "${C_ICE}│${C_BG_BLK}             ${C_RESET}${C_ICE}│${C_RESET}"
-    "${C_ICE}╰─────────────╯${C_RESET}"
-)
-LEFT_BLANK="               "
-
-# --- Right Column: SELECEZZ Banner + Stats + Swatches (<= 41 cols) ---
-COLOR_BAR="\e[90m███\e[31m███\e[32m███\e[33m███\e[34m███\e[35m███\e[36m███\e[97m███${C_RESET}"
-
-RIGHT=(
-    "${C_ICE_BOLD}▄▀▀ █▀▀ █   █▀▀ █▀▀ █▀▀ ▀▀█ ▀▀█${C_RESET}"
-    "${C_ICE}▀▀▄ █▀▀ █   █▀▀ █   █▀▀ ▄▀  ▄▀ ${C_RESET}"
-    "${C_CYAN}▀▀▀ ▀▀▀ ▀▀▀ ▀▀▀ ▀▀▀ ▀▀▀ ▀▀▀ ▀▀▀${C_RESET}"
-    "${C_DIM}─────────────────────────────────────────${C_RESET}"
-    "${C_ICE}User    ${C_DIM}:${C_RESET} ${C_WHITE}${VAL_USER}${C_RESET}"
-    "${C_ICE}Device  ${C_DIM}:${C_RESET} ${C_WHITE}${VAL_DEVICE}${C_RESET}"
-    "${C_ICE}OS      ${C_DIM}:${C_RESET} ${C_WHITE}${VAL_OS}${C_RESET}"
-    "${C_ICE}Kernel  ${C_DIM}:${C_RESET} ${C_WHITE}${VAL_KERNEL}${C_RESET}"
-    "${C_ICE}Uptime  ${C_DIM}:${C_RESET} ${C_WHITE}${VAL_UPTIME}${C_RESET}"
-    "${C_ICE}Memory  ${C_DIM}:${C_RESET} ${VAL_MEM}"
-    "${C_ICE}Storage ${C_DIM}:${C_RESET} ${C_WHITE}${VAL_STORAGE}${C_RESET}"
-    "${C_ICE}Local IP${C_DIM}:${C_RESET} ${C_WHITE}${VAL_IP}${C_RESET}"
-    "${C_ICE}Packages${C_DIM}:${C_RESET} ${C_WHITE}${VAL_PKGS}${C_RESET}"
-    "${COLOR_BAR}"
-)
-
-# --- Render Side-by-Side ---
-total_rows=${#RIGHT[@]}
-(( ${#AVATAR[@]} > total_rows )) && total_rows=${#AVATAR[@]}
+# --- Render Stacked Vertical Layout ---
+COLOR_BAR="\e[90m███\e[91m███\e[92m███\e[93m███\e[94m███\e[95m███\e[96m███\e[97m███${C_RESET}"
 
 echo ""
-for (( i=0; i<total_rows; i++ )); do
-    left="${LEFT_BLANK}"
-    right=""
-    (( i < ${#AVATAR[@]} )) && left="${AVATAR[$i]}"
-    (( i < ${#RIGHT[@]} ))  && right="${RIGHT[$i]}"
-    printf '%b  %b\n' "$left" "$right"
-done
+render_avatar
+echo ""
+# Compact bold SELECEZZ banner (31 cols wide, centered above 40-col divider)
+printf '      %s▄▀▀ █▀▀ █   █▀▀ %s█▀▀ █▀▀ ▀▀█ ▀▀█%s\n' "$C_RED_BOLD" "$C_CYAN_BOLD" "$C_RESET"
+printf '      %s▀▀▄ █▀▀ █   █▀▀ %s█   █▀▀ ▄▀  ▄▀ %s\n' "$C_RED_BOLD" "$C_CYAN_BOLD" "$C_RESET"
+printf '      %s▀▀▀ ▀▀▀ ▀▀▀ ▀▀▀ %s▀▀▀ ▀▀▀ ▀▀▀ ▀▀▀%s\n' "$C_RED" "$C_CYAN" "$C_RESET"
+# 40-col split red/cyan divider (42 cols with 2-space margin)
+printf '  %s────────────────────%s────────────────────%s\n' "$C_RED" "$C_CYAN" "$C_RESET"
+# Aligned live system stats
+printf '  %sUser    %s:%s %s%s%s\n' "$C_CYAN" "$C_RED" "$C_RESET" "$C_WHITE" "$VAL_USER" "$C_RESET"
+printf '  %sDevice  %s:%s %s%s%s\n' "$C_CYAN" "$C_RED" "$C_RESET" "$C_WHITE" "$VAL_DEVICE" "$C_RESET"
+printf '  %sOS      %s:%s %s%s%s\n' "$C_CYAN" "$C_RED" "$C_RESET" "$C_WHITE" "$VAL_OS" "$C_RESET"
+printf '  %sKernel  %s:%s %s%s%s\n' "$C_CYAN" "$C_RED" "$C_RESET" "$C_WHITE" "$VAL_KERNEL" "$C_RESET"
+printf '  %sUptime  %s:%s %s%s%s\n' "$C_CYAN" "$C_RED" "$C_RESET" "$C_WHITE" "$VAL_UPTIME" "$C_RESET"
+printf '  %sMemory  %s:%s %b\n'      "$C_CYAN" "$C_RED" "$C_RESET" "$VAL_MEM"
+printf '  %sStorage %s:%s %s%s%s\n' "$C_CYAN" "$C_RED" "$C_RESET" "$C_WHITE" "$VAL_STORAGE" "$C_RESET"
+printf '  %sLocal IP%s:%s %s%s%s\n' "$C_CYAN" "$C_RED" "$C_RESET" "$C_WHITE" "$VAL_IP" "$C_RESET"
+printf '  %sPackages%s:%s %s%s%s\n' "$C_CYAN" "$C_RED" "$C_RESET" "$C_WHITE" "$VAL_PKGS" "$C_RESET"
+echo ""
+printf '  %b\n' "$COLOR_BAR"
 echo ""
