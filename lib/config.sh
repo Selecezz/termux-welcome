@@ -111,7 +111,7 @@ set_config_value() {
     local tmp_file=""
     tmp_file=$(mktemp "${cfg_file}.tmp.XXXXXX")
 
-    CFG_KEY="$key" CFG_LINE="$new_line" awk '
+    if CFG_KEY="$key" CFG_LINE="$new_line" awk '
         BEGIN {
             k = ENVIRON["CFG_KEY"]
             newline = ENVIRON["CFG_LINE"]
@@ -134,7 +134,11 @@ set_config_value() {
                 print newline
             }
         }
-    ' "$cfg_file" > "$tmp_file"
-
-    mv "$tmp_file" "$cfg_file"
+    ' "$cfg_file" > "$tmp_file" && [[ -s "$tmp_file" ]]; then
+        mv "$tmp_file" "$cfg_file"
+    else
+        rm -f "$tmp_file"
+        echo "Error: failed to update ${cfg_file}" >&2
+        return 1
+    fi
 }

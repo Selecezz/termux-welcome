@@ -144,9 +144,10 @@ EOF
             local -a r_lines=()
             local -a r_widths=()
             local max_w=0
-            local idx=0 total=${#raw_arr[@]} w=0
+            local idx=0 total=${#raw_arr[@]} w=0 clean_line=""
             while (( idx < total )); do
-                w=${#clean_arr[$idx]}
+                clean_line="${clean_arr[$idx]:-}"
+                w=${#clean_line}
                 if (( w > 0 )); then
                     r_lines[${#r_lines[@]}]="${raw_arr[$idx]}"
                     r_widths[${#r_widths[@]}]="$w"
@@ -200,20 +201,33 @@ render_divider() {
     printf '  %s%s%s%s%s\n' "$C_LEFT" "$bar_l" "$C_RIGHT" "$bar_r" "$C_RESET"
 }
 
+_fit_val_var() {
+    local var_name="$1"
+    local str="$2"
+    local max=34
+    if (( ${#str} > max )); then
+        printf -v "$var_name" '%s…' "${str:0:$((max - 1))}"
+    else
+        printf -v "$var_name" '%s' "$str"
+    fi
+}
+
 render_dashboard() {
     load_theme_colors "${THEME_COLOR:-cyan}"
+    # Prime platform cache once in current shell to avoid repeated forks across collectors
+    _WELCOME_PLATFORM_CACHE="$(detect_platform)"
 
     local val_user="" val_device="" val_os="" val_kernel="" val_uptime=""
     local val_storage="" val_ip="" val_pkgs="" mem_raw="" val_mem=""
 
-    val_user=$(fit_val "$(get_user_host "${USERNAME:-}")")
-    val_device=$(fit_val "$(get_device)")
-    val_os=$(fit_val "$(get_os)")
-    val_kernel=$(fit_val "$(get_kernel)")
-    val_uptime=$(fit_val "$(get_uptime)")
-    val_storage=$(fit_val "$(get_storage)")
-    val_ip=$(fit_val "$(get_local_ip)")
-    val_pkgs=$(fit_val "$(get_packages)")
+    _fit_val_var val_user    "$(get_user_host "${USERNAME:-}")"
+    _fit_val_var val_device  "$(get_device)"
+    _fit_val_var val_os      "$(get_os)"
+    _fit_val_var val_kernel  "$(get_kernel)"
+    _fit_val_var val_uptime  "$(get_uptime)"
+    _fit_val_var val_storage "$(get_storage)"
+    _fit_val_var val_ip      "$(get_local_ip)"
+    _fit_val_var val_pkgs    "$(get_packages)"
 
     mem_raw=$(get_memory)
     if [[ -n "$mem_raw" ]]; then
@@ -227,14 +241,16 @@ EOF
         val_mem="${C_WHITE}n/a${C_RESET}"
     fi
 
+    local norm_name=""
+    norm_name="$(_banner_normalize "${DISPLAY_NAME:-SELECEZZ}")"
     local div_w=""
-    div_w=$(banner_divider_width "${DISPLAY_NAME:-SELECEZZ}")
+    div_w=$(_banner_div_width_for_len "${#norm_name}")
     local color_bar=$'\e[90m███\e[91m███\e[92m███\e[93m███\e[94m███\e[95m███\e[96m███\e[97m███'"${C_RESET}"
 
     echo ""
     render_avatar "${AVATAR_PATH:-}"
     echo ""
-    render_banner "${DISPLAY_NAME:-SELECEZZ}" "$C_LEFT_BOLD" "$C_RIGHT_BOLD" "$C_LEFT" "$C_RIGHT" "$C_RESET"
+    render_banner "$norm_name" "$C_LEFT_BOLD" "$C_RIGHT_BOLD" "$C_LEFT" "$C_RIGHT" "$C_RESET"
     render_divider "$div_w"
     printf '  %sUser    %s:%s %s%s%s\n' "$C_RIGHT" "$C_LEFT" "$C_RESET" "$C_WHITE" "$val_user" "$C_RESET"
     printf '  %sDevice  %s:%s %s%s%s\n' "$C_RIGHT" "$C_LEFT" "$C_RESET" "$C_WHITE" "$val_device" "$C_RESET"
@@ -250,9 +266,33 @@ EOF
     echo ""
 }
 
+# Bash 3.2-safe single-quote escaper (avoids compat32 patsub_replacement quirks)
 _escape_sq() {
     local s="$1"
-    printf '%s' "${s//\'/\'\\\'\'}"
+    local sq="'"
+    local out=""
+    while [[ "$s" == *"$sq"* ]]; do
+        out="${out}${s%%"$sq"*}'\\''"
+        s="${s#*"$sq"}"
+    done
+    printf '%s%s' "$out" "$s"
+}
+
+# Neutralize shell prompt expansions (promptvars in Bash; % and PROMPT_SUBST in Zsh)
+_escape_ps1_text() {
+    local shell_type="$1"
+    local s="$2"
+    if [[ "$shell_type" == "zsh" ]]; then
+        s="${s//\\/\\\\}"
+        s="${s//%/%%}"
+        s="${s//\$/\\\$}"
+        s="${s//\`/\\\`}"
+    else
+        s="${s//\\/\\\\}"
+        s="${s//\$/\\\\\$}"
+        s="${s//\`/\\\\\`}"
+    fi
+    _escape_sq "$s"
 }
 
 emit_ps1() {
@@ -264,8 +304,8 @@ emit_ps1() {
     load_theme_colors "$theme"
 
     local u_esc="" h_esc=""
-    u_esc=$(_escape_sq "$user")
-    h_esc=$(_escape_sq "$host")
+    u_esc=$(_escape_ps1_text "$shell_type" "$user")
+    h_esc=$(_escape_ps1_text "$shell_type" "$host")
 
     if [[ "$shell_type" == "zsh" ]]; then
         # Zsh requires real ESC bytes inside %{...%} (literal \e is not expanded by Zsh PS1)

@@ -30,7 +30,9 @@ install_chafa() {
         return 0
     fi
     if command -v chafa >/dev/null 2>&1; then
-        echo "chafa already installed ($(chafa --version 2>/dev/null | head -n 1))."
+        local chafa_ver=""
+        chafa_ver="$(chafa --version 2>/dev/null || true)"
+        echo "chafa already installed (${chafa_ver%%$'\n'*})."
         return 0
     fi
 
@@ -121,16 +123,22 @@ upsert_rc_block() {
     hook_block="$(build_hook_block "$shell_type" "$rc_display" "$add_local_path")"
 
     if grep -qF "$MARKER_START" "$rc_file"; then
-        local tmp_rc=""
+        if ! grep -qF "$MARKER_END" "$rc_file"; then
+            echo "Error: found '${MARKER_START}' without matching '${MARKER_END}' in ${rc_file}; refusing to overwrite." >&2
+            return 1
+        fi
+        local tmp_rc="" tmp_clean=""
         tmp_rc="$(mktemp)"
+        tmp_clean="$(mktemp)"
         awk -v start="$MARKER_START" -v end="$MARKER_END" '
             $0 == start { skip=1; next }
             $0 == end   { skip=0; next }
             !skip       { print }
         ' "$rc_file" > "$tmp_rc"
-        awk 'NF { p=NR } { lines[NR]=$0 } END { for (i=1; i<=p; i++) print lines[i] }' "$tmp_rc" > "${tmp_rc}.clean"
-        mv "${tmp_rc}.clean" "$rc_file"
-        rm -f "$tmp_rc"
+        awk 'NF { p=NR } { lines[NR]=$0 } END { for (i=1; i<=p; i++) print lines[i] }' "$tmp_rc" > "$tmp_clean"
+        # Preserve symlinks and file permissions by writing into existing file
+        cat "$tmp_clean" > "$rc_file"
+        rm -f "$tmp_rc" "$tmp_clean"
         if [[ -s "$rc_file" ]]; then
             printf '\n%s\n' "$hook_block" >> "$rc_file"
         else

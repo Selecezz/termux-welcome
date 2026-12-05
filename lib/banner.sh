@@ -59,7 +59,8 @@ banner_glyph_row() {
 _banner_normalize() {
     local raw="$1"
     local upper=""
-    upper=$(printf '%s' "$raw" | tr '[:lower:]' '[:upper:]' | tr '\n\r\t' '   ')
+    # Single tr fork (normalizes lowercase and whitespace in one pass)
+    upper=$(printf '%s' "$raw" | tr '[:lower:]\n\r\t' '[:upper:]   ')
     # Trim leading/trailing spaces
     upper="${upper#"${upper%%[![:space:]]*}"}"
     upper="${upper%"${upper##*[![:space:]]}"}"
@@ -67,10 +68,8 @@ _banner_normalize() {
     printf '%s' "$upper"
 }
 
-banner_divider_width() {
-    local name=""
-    name="$(_banner_normalize "$1")"
-    local n=${#name}
+_banner_div_width_for_len() {
+    local n="$1"
     if (( n == 11 )); then
         printf '44'
     elif (( n == 12 )); then
@@ -78,6 +77,12 @@ banner_divider_width() {
     else
         printf '40'
     fi
+}
+
+banner_divider_width() {
+    local name=""
+    name="$(_banner_normalize "$1")"
+    _banner_div_width_for_len "${#name}"
 }
 
 render_banner() {
@@ -91,8 +96,12 @@ render_banner() {
     local name=""
     name="$(_banner_normalize "$raw_name")"
     local n=${#name}
-    local div_w=""
-    div_w="$(banner_divider_width "$name")"
+    local div_w=40
+    if (( n == 11 )); then
+        div_w=44
+    elif (( n == 12 )); then
+        div_w=48
+    fi
 
     # Fallback centered styled header when name > 12 chars (keeps total width <= 52 cols)
     if (( n > 12 )); then

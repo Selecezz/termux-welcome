@@ -6,24 +6,29 @@ detect_platform() {
         printf '%s' "$WELCOME_PLATFORM_OVERRIDE"
         return 0
     fi
-    if [[ -n "${TERMUX_VERSION:-}" ]] || [[ "${PREFIX:-}" == *com.termux* ]]; then
-        printf 'termux'
+    if [[ -n "${_WELCOME_PLATFORM_CACHE:-}" ]]; then
+        printf '%s' "$_WELCOME_PLATFORM_CACHE"
         return 0
     fi
-    local os_s=""
-    os_s=$(uname -s 2>/dev/null || true)
-    case "$os_s" in
-        Darwin)
-            printf 'macos'
-            ;;
-        *)
-            if command -v getprop >/dev/null 2>&1 && [[ -d "/data/data/com.termux" ]]; then
-                printf 'termux'
-            else
-                printf 'linux'
-            fi
-            ;;
-    esac
+    local plat="linux"
+    if [[ -n "${TERMUX_VERSION:-}" ]] || [[ "${PREFIX:-}" == *com.termux* ]]; then
+        plat="termux"
+    else
+        local os_s=""
+        os_s=$(uname -s 2>/dev/null || true)
+        case "$os_s" in
+            Darwin)
+                plat="macos"
+                ;;
+            *)
+                if command -v getprop >/dev/null 2>&1 && [[ -d "/data/data/com.termux" ]]; then
+                    plat="termux"
+                fi
+                ;;
+        esac
+    fi
+    _WELCOME_PLATFORM_CACHE="$plat"
+    printf '%s' "$plat"
 }
 
 get_hostname() {
@@ -203,7 +208,7 @@ get_uptime() {
     fi
 
     if [[ -z "$up" ]] && command -v uptime >/dev/null 2>&1; then
-        up=$(uptime 2>/dev/null | awk -F'up ' '{split($2, a, ",[[:space:]]*[0-9]+ user"); gsub(/^[[:space:]]+|[[:space:],]+$/, "", a[1]); print a[1]}' 2>/dev/null || true)
+        up=$(uptime 2>/dev/null | awk -F'up ' '{split($2, a, ",[[:space:]]*([0-9]+ user|load average)"); gsub(/^[[:space:]]+|[[:space:],]+$/, "", a[1]); print a[1]}' 2>/dev/null || true)
     fi
 
     local proc_up="${WELCOME_PROC_UPTIME:-/proc/uptime}"
@@ -293,7 +298,7 @@ get_storage() {
     if command -v df >/dev/null 2>&1 && command -v awk >/dev/null 2>&1; then
         out=$(df -Ph "$target" 2>/dev/null | awk 'NR==2 {printf "%s / %s (%s)", $3, $2, $5}')
         if [[ -z "$out" ]]; then
-            out=$(df -h "$target" 2>/dev/null | tr '\n' ' ' | awk '{for(i=1;i<=NF;i++) if($i ~ /%$/) {printf "%s / %s (%s)", $(i-2), $(i-3), $i; exit}}')
+            out=$(df -h "$target" 2>/dev/null | awk 'NR>1' | tr '\n' ' ' | awk '{for(i=1;i<=NF;i++) if($i ~ /^[0-9]+%$/) {printf "%s / %s (%s)", $(i-2), $(i-3), $i; exit}}')
         fi
     fi
     [[ -n "$out" ]] && printf '%s' "$out" || printf 'n/a'
@@ -339,12 +344,40 @@ _count_lines() {
     printf '%s' "$c"
 }
 
+_count_dir_entries() {
+    local dir="$1"
+    local c=0
+    local entry=""
+    if [[ -d "$dir" ]]; then
+        for entry in "$dir"/*; do
+            [[ -e "$entry" ]] && c=$((c + 1))
+        done
+    fi
+    printf '%s' "$c"
+}
+
 get_packages() {
     local plat=""
     plat="$(detect_platform)"
     local count=""
 
     if [[ "$plat" == "macos" ]]; then
+        # Fast pure-Bash count from Homebrew Cellar/Caskroom (<5ms vs 1-3s for `brew list`)
+        local brew_prefix="${HOMEBREW_PREFIX:-}"
+        if [[ -z "$brew_prefix" ]]; then
+            if [[ -d "/opt/homebrew/Cellar" || -d "/opt/homebrew/Caskroom" ]]; then
+                brew_prefix="/opt/homebrew"
+            elif [[ -d "/usr/local/Cellar" || -d "/usr/local/Caskroom" ]]; then
+                brew_prefix="/usr/local"
+            fi
+        fi
+        if [[ -z "${WELCOME_FORCE_BREW_CMD:-}" && -n "$brew_prefix" && ( -d "${brew_prefix}/Cellar" || -d "${brew_prefix}/Caskroom" ) ]]; then
+            local f_cnt=0 c_cnt=0
+            f_cnt=$(_count_dir_entries "${brew_prefix}/Cellar")
+            c_cnt=$(_count_dir_entries "${brew_prefix}/Caskroom")
+            printf '%s (brew)' $(( f_cnt + c_cnt ))
+            return 0
+        fi
         if command -v brew >/dev/null 2>&1; then
             local f_cnt=0 c_cnt=0
             f_cnt=$(brew list --formula 2>/dev/null | _count_lines)
@@ -356,6 +389,20 @@ get_packages() {
     fi
 
     if command -v dpkg >/dev/null 2>&1; then
+        # Fast direct read of dpkg status DB when available (~5ms vs ~200ms for `dpkg -l`)
+        local dpkg_status="${WELCOME_DPKG_STATUS:-}"
+        if [[ -z "$dpkg_status" && -z "${WELCOME_PLATFORM_OVERRIDE:-}" ]]; then
+            if [[ -r "${PREFIX:-}/var/lib/dpkg/status" ]]; then
+                dpkg_status="${PREFIX}/var/lib/dpkg/status"
+            elif [[ -r "/var/lib/dpkg/status" ]]; then
+                dpkg_status="/var/lib/dpkg/status"
+            fi
+        fi
+        if [[ -n "$dpkg_status" && -r "$dpkg_status" ]] && command -v grep >/dev/null 2>&1; then
+            count=$(grep -c '^Status: install ok installed$' "$dpkg_status" 2>/dev/null || echo 0)
+            printf '%s (dpkg)' "$count"
+            return 0
+        fi
         local c=0 line=""
         while IFS= read -r line; do
             case "$line" in

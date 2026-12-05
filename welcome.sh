@@ -218,48 +218,67 @@ main() {
 
     case "$1" in
         --help|-h)
+            if (( $# > 1 )); then
+                echo "Error: unexpected extra argument '$2'." >&2
+                return 1
+            fi
             print_help
             ;;
         --name|-n)
-            if (( $# < 2 )); then
-                echo "Error: --name requires a value." >&2
+            if (( $# != 2 )); then
+                echo "Error: --name expects exactly one value." >&2
                 return 1
             fi
             cmd_set_name "$2"
             ;;
         --user|-u)
-            if (( $# < 2 )); then
-                echo "Error: --user requires a value." >&2
+            if (( $# != 2 )); then
+                echo "Error: --user expects exactly one value." >&2
                 return 1
             fi
             cmd_set_user "$2"
             ;;
         --avatar|-a)
-            if (( $# < 2 )); then
-                echo "Error: --avatar requires an image path." >&2
+            if (( $# != 2 )); then
+                echo "Error: --avatar expects exactly one image path." >&2
                 return 1
             fi
             cmd_set_avatar "$2"
             ;;
         --theme|-t)
-            if (( $# < 2 )); then
-                echo "Error: --theme requires a color name." >&2
+            if (( $# != 2 )); then
+                echo "Error: --theme expects exactly one color name." >&2
                 return 1
             fi
             cmd_set_theme "$2"
             ;;
         --update)
+            if (( $# > 1 )); then
+                echo "Error: unexpected extra argument '$2'." >&2
+                return 1
+            fi
             run_fg_update || return 1
-            load_config
-            render_dashboard
+            # Re-exec so newly pulled code renders immediately
+            WELCOME_NO_AUTO_UPDATE=1 exec bash "${REPO_DIR}/welcome.sh"
             ;;
         --bg-update)
             load_config
             run_bg_update
             ;;
         --ps1)
+            if (( $# > 2 )); then
+                echo "Error: --ps1 accepts at most one shell argument (bash|zsh)." >&2
+                return 1
+            fi
             load_config
-            emit_ps1 "${2:-bash}" "$USERNAME" "$(get_hostname)" "$THEME_COLOR"
+            local ps1_shell="${2:-}"
+            if [[ -z "$ps1_shell" ]]; then
+                case "${SHELL##*/}" in
+                    zsh) ps1_shell="zsh" ;;
+                    *)   ps1_shell="bash" ;;
+                esac
+            fi
+            emit_ps1 "$ps1_shell" "$USERNAME" "$(get_hostname)" "$THEME_COLOR"
             ;;
         *)
             echo "Error: unknown option '$1'. Run 'welcome --help' for usage." >&2

@@ -459,6 +459,27 @@ EOF
     assert_eq "$f_stor" "n/a" "missing df falls back to n/a"
     assert_eq "$f_up" "unknown" "missing uptime tools fall back to unknown"
 
+    # 5. BusyBox uptime (no 'users') & df -h header regression
+    local bin_bb="${tmpdir}/bin_bb"
+    mkdir -p "$bin_bb"
+    cat > "${bin_bb}/uptime" <<EOF
+#!${BASH}
+[[ "\${1:-}" == "-p" ]] && exit 1
+echo " 21:50:00 up 2 days,  3:41,  load average: 0.10, 0.05, 0.01"
+EOF
+    cat > "${bin_bb}/df" <<EOF
+#!${BASH}
+[[ "\${1:-}" == "-Ph" ]] && exit 1
+printf 'Filesystem      Size  Used Avail Use%% Mounted on\n/dev/sda1        50G   12G   38G  24%% /\n'
+EOF
+    chmod +x "${bin_bb}"/*
+
+    local bb_up="" bb_stor=""
+    bb_up=$(PATH="${bin_bb}:${PATH}" WELCOME_PLATFORM_OVERRIDE="linux" get_uptime)
+    bb_stor=$(PATH="${bin_bb}:${PATH}" WELCOME_PLATFORM_OVERRIDE="linux" get_storage)
+    assert_eq "$bb_up" "2 days,  3:41" "BusyBox uptime strips load average cleanly"
+    assert_eq "$bb_stor" "12G / 50G (24%)" "df -h fallback skips Use% header and extracts real row"
+
     rm -rf "$tmpdir"
 }
 
@@ -513,6 +534,22 @@ test_render() {
     else
         fail "zsh PS1 evaluates cleanly with single-quoted username"
     fi
+
+    # Regression: Bash 3.2 compat single-quote escaping + prompt injection neutralization
+    local ps1_c32=""
+    ps1_c32=$( (shopt -s compat32 2>/dev/null || true; emit_ps1 "bash" "o'brien" "box" "cyan") )
+    if ( eval "$ps1_c32" && [[ "$PS1" == *"o'brien"* ]] ); then
+        pass "compat32 bash PS1 escapes single quotes safely"
+    else
+        fail "compat32 bash PS1 escapes single quotes safely"
+    fi
+
+    local ps1_inj_b="" ps1_inj_z=""
+    ps1_inj_b=$(emit_ps1 "bash" '$(echo PWNED)' "host" "cyan")
+    ps1_inj_z=$(emit_ps1 "zsh" '%n$(echo PWNED)' "host" "cyan")
+    assert_contains "$ps1_inj_b" '\\$' "bash PS1 escapes \$ against promptvars injection"
+    assert_contains "$ps1_inj_z" '%%n' "zsh PS1 escapes % prompt sequences"
+    assert_contains "$ps1_inj_z" '\$' "zsh PS1 escapes \$ against PROMPT_SUBST injection"
 
     # Fallback pixel avatar when image missing
     load_theme_colors "cyan"
@@ -663,6 +700,18 @@ test_cli() {
     assert_contains "$ps1_z" "sam" "--ps1 zsh uses persisted USERNAME"
     assert_contains "$ps1_z" "%{" "--ps1 zsh uses zsh escaping"
 
+    # --ps1 auto-detects Zsh from $SHELL when arg omitted
+    local ps1_auto_z=""
+    ps1_auto_z=$(SHELL="/bin/zsh" WELCOME_CONFIG_DIR="$cfg_dir" bash "${REPO_ROOT}/welcome.sh" --ps1)
+    assert_contains "$ps1_auto_z" "%{" "--ps1 auto-detects zsh from SHELL"
+
+    # Extra unexpected arguments fail non-zero
+    if WELCOME_CONFIG_DIR="$cfg_dir" WELCOME_NO_AUTO_UPDATE=1 bash "${REPO_ROOT}/welcome.sh" --name "NEO" --theme red >/dev/null 2>&1; then
+        fail "unexpected extra CLI arguments exit non-zero"
+    else
+        pass "unexpected extra CLI arguments exit non-zero"
+    fi
+
     # Unknown flag fails
     if WELCOME_CONFIG_DIR="$cfg_dir" WELCOME_NO_AUTO_UPDATE=1 bash "${REPO_ROOT}/welcome.sh" --bogus >/dev/null 2>&1; then
         fail "unknown flag exits non-zero"
@@ -773,6 +822,39 @@ test_install() {
     else
         fail "zsh-only system creates ~/.zshrc without spurious ~/.bashrc"
     fi
+
+    # Regression: symlinked .bashrc preserved & mismatched marker fails safely without truncating
+    local fake_home3="${tmpdir}/home3"
+    mkdir -p "$fake_home3"
+    printf 'export KEEP_ME=1\n' > "${tmpdir}/real_bashrc"
+    ln -s "${tmpdir}/real_bashrc" "${fake_home3}/.bashrc"
+    HOME="$fake_home3" PREFIX="" SHELL="/bin/bash" \
+    WELCOME_BIN_DIR="${fake_home3}/.local/bin" WELCOME_CONFIG_DIR="${fake_home3}/.config/termux-welcome" \
+    WELCOME_SKIP_PKG_INSTALL=1 WELCOME_NO_AUTO_UPDATE=1 WELCOME_DISABLE_CHAFA=1 \
+    bash "${REPO_ROOT}/install.sh" >/dev/null 2>&1
+    HOME="$fake_home3" PREFIX="" SHELL="/bin/bash" \
+    WELCOME_BIN_DIR="${fake_home3}/.local/bin" WELCOME_CONFIG_DIR="${fake_home3}/.config/termux-welcome" \
+    WELCOME_SKIP_PKG_INSTALL=1 WELCOME_NO_AUTO_UPDATE=1 WELCOME_DISABLE_CHAFA=1 \
+    bash "${REPO_ROOT}/install.sh" >/dev/null 2>&1
+
+    if [[ -L "${fake_home3}/.bashrc" ]]; then
+        pass "install.sh preserves symlinked ~/.bashrc on re-install"
+    else
+        fail "install.sh preserves symlinked ~/.bashrc on re-install"
+    fi
+
+    local fake_home4="${tmpdir}/home4"
+    mkdir -p "$fake_home4"
+    printf '# >>> termux-welcome >>>\nexport IMPORTANT_TAIL=1\n' > "${fake_home4}/.bashrc"
+    if HOME="$fake_home4" PREFIX="" SHELL="/bin/bash" \
+        WELCOME_BIN_DIR="${fake_home4}/.local/bin" WELCOME_CONFIG_DIR="${fake_home4}/.config/termux-welcome" \
+        WELCOME_SKIP_PKG_INSTALL=1 WELCOME_NO_AUTO_UPDATE=1 WELCOME_DISABLE_CHAFA=1 \
+        bash "${REPO_ROOT}/install.sh" >/dev/null 2>&1; then
+        fail "install.sh refuses rc file with unclosed marker"
+    else
+        pass "install.sh refuses rc file with unclosed marker"
+    fi
+    assert_contains "$(cat "${fake_home4}/.bashrc")" "IMPORTANT_TAIL=1" "unclosed marker does not truncate user rc file"
 
     rm -rf "$tmpdir"
 }
