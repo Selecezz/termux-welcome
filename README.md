@@ -1,59 +1,93 @@
-# termux-welcome
+# termux-welcome (`welcome`)
 
-Mobile-friendly stacked Termux startup dashboard with a 24-bit TrueColor `chafa` avatar header, red & cyan `SELECEZZ` branding, live Android/Termux stats (`< 54` columns wide), matching two-line `PS1`, and silent non-blocking GitHub auto-updates.
+Universal, cross-platform terminal welcome dashboard & CLI for **Termux (Android)**, **Linux (Ubuntu / Debian / Kali / Arch)**, and **macOS**, supporting both **Bash** and **Zsh**.
+
+Renders a 24-bit TrueColor `chafa` avatar (with a crisp built-in Unicode pixel avatar fallback), dynamic Unicode block-letter banner for any custom display name, live cross-platform system telemetry (`<= 56` cols mobile-safe), matching two-line `PS1` prompt, persistent per-user config, and silent non-blocking GitHub auto-updates.
+
+## Quick One-Line Install
+
+Works on **Termux**, **Ubuntu / Debian / Kali**, **Arch Linux**, and **macOS**:
+
+```bash
+git clone https://github.com/Selecezz/termux-welcome.git ~/termux-welcome && bash ~/termux-welcome/install.sh
+```
+
+Then reload your shell (or open a new terminal):
+
+```bash
+source ~/.bashrc   # Bash
+source ~/.zshrc    # Zsh
+```
+
+## Customize Anytime (`welcome` CLI)
+
+All settings are saved in `~/.config/termux-welcome/config.env`, so `git pull` / `welcome --update` never overwrites your customizations.
+
+```bash
+# Change the big block-letter display name (previews immediately)
+welcome --name "CYBER"
+welcome -n "NEO-01"
+
+# Change the displayed username and PS1 prompt
+welcome --user "alex"
+welcome -u "selecezz"
+
+# Set any custom avatar image (.jpg, .jpeg, .png, .webp, .gif)
+welcome --avatar ~/Pictures/avatar.png
+welcome -a /sdcard/Download/profile.jpg
+
+# Switch accent color theme (cyan, red, green, purple, yellow, white)
+welcome --theme purple
+welcome -t green
+
+# Pull the latest updates from GitHub & refresh
+welcome --update
+
+# Show all commands and examples
+welcome --help
+```
+
+## Supported Platforms & Shells
+
+| Platform | `chafa` Auto-Install | System Telemetry | `welcome` Install Path |
+|---|---|---|---|
+| **Termux (Android)** | `pkg install -y chafa` | `getprop`, `/proc`, `/data`, `dpkg` | `$PREFIX/bin/welcome` |
+| **Debian / Ubuntu / Kali** | `sudo apt-get install -y chafa` | `/etc/os-release`, DMI, `/proc`, `dpkg` | `/usr/local/bin` or `~/.local/bin` |
+| **Arch Linux** | `sudo pacman -S --noconfirm chafa` | `/etc/os-release`, DMI, `/proc`, `pacman` | `/usr/local/bin` or `~/.local/bin` |
+| **macOS** | `brew install chafa` | `sw_vers`, `sysctl`, `vm_stat`, `ipconfig`, `brew` | `/usr/local/bin` or `~/.local/bin` |
+
+- **Shells:** Automatically detects and configures `~/.bashrc` and/or `~/.zshrc` with native prompt escaping (`\[...\]` for Bash, `%{...%}` for Zsh) and zero duplicate blocks on re-install.
+- **No `chafa`? No problem:** Falls back cleanly to a built-in colored Unicode pixel mascot inside the same rounded frame.
+
+## Configuration (`~/.config/termux-welcome/config.env`)
+
+Created automatically on first run:
+
+```bash
+DISPLAY_NAME="SELECEZZ"
+USERNAME="$(whoami)"
+AVATAR_PATH="$HOME/termux-welcome/avatar.jpg"
+THEME_COLOR="cyan"
+AUTO_UPDATE="true"
+```
+
+- Set `AUTO_UPDATE="false"` to disable silent background `git pull` on terminal startup.
+- Custom avatars passed to `welcome --avatar` are copied into `~/.config/termux-welcome/custom_avatar.<ext>`.
 
 ## Features
 
-- **Top Avatar Frame**: Renders `~/termux-welcome/avatar.jpg` in 24-bit TrueColor block symbols (`chafa --probe=off --format symbols --symbols block --colors full --size 36x18`) centered inside a rounded red/cyan frame (`╭───╮` to `╰───╯`). Automatically installs `chafa` or falls back cleanly if unavailable.
-- **Stacked Mobile Layout (`< 54` cols)**:
-  - Vibrant red & cyan block-letter `SELECEZZ` header + split red/cyan divider.
-  - Live system info: `User`, `Device`, `OS`, `Kernel`, `Uptime`, `Memory` (with colored `[████░░░░]` bar), `Storage`, `Local IP`, and `Packages`.
-  - Compact terminal color swatches (`███`) at the bottom.
-- **Matching Two-Line `PS1` Prompt** (red & cyan):
+- **Dynamic Pure-Bash Block Font:** Renders any custom `DISPLAY_NAME` (`A–Z`, `0–9`, `-`, `_`) in crisp 3×3 Unicode block letters (`█`, `▀`, `▄`) with zero external font dependencies (`figlet` not required), automatically falling back to a centered styled header for names over 12 characters so output stays `<= 56` columns wide.
+- **Live System Info:** `User`, `Device`, `OS`, `Kernel`, `Uptime`, `Memory` (with `[████░░░░]` progress bar), `Storage`, `Local IP`, and `Packages`.
+- **Matching Two-Line Prompt (`PS1`):**
   ```text
-  ╭─[selecezz@termux]-[~]
+  ╭─[user@host]-[~]
   ╰─❯
   ```
-- **Automatic GitHub Syncing**:
-  - On every Termux launch, a silent background `git -C ~/termux-welcome pull --ff-only --quiet` runs with a 3-second timeout so offline launches are never delayed.
-  - `welcome.sh` always reads `~/termux-welcome/avatar.jpg` directly via symlink resolution, so pushing a new `avatar.jpg` or script update applies automatically.
-  - Run `update-welcome` anytime for an immediate foreground pull and shell reload.
+  Running `welcome --user` or `welcome --theme` refreshes your live prompt immediately in interactive shells.
+- **Non-Blocking Auto-Sync:** Background `git pull --ff-only --quiet` with a 3-second timeout keeps offline startup fast (`< 1s` even on mobile ARM).
 
-## Quick Install (Termux)
+## Running Tests
 
 ```bash
-git clone https://github.com/Selecezz/termux-welcome.git ~/termux-welcome && cd ~/termux-welcome && bash install.sh
+bash tests/run_tests.sh
 ```
-
-Then reload your shell:
-
-```bash
-source ~/.bashrc
-```
-
-## Updating Your Avatar
-
-Replace `~/termux-welcome/avatar.jpg` (or commit & push a new `avatar.jpg` to `Selecezz/termux-welcome`), then either restart Termux or run:
-
-```bash
-update-welcome
-```
-
-## Standalone Commands
-
-```bash
-bash ~/welcome.sh           # Render dashboard (and trigger background sync)
-bash ~/welcome.sh --update  # Foreground git pull --ff-only
-bash ~/welcome.sh --ps1     # Print export PS1='...' snippet
-update-welcome              # Pull latest commits + reload ~/.bashrc
-```
-
-## What `install.sh` Does
-
-1. Installs `chafa` via `pkg install -y chafa` if not already installed.
-2. Marks `welcome.sh` executable (`chmod +x`) and symlinks `~/welcome.sh -> ~/termux-welcome/welcome.sh`.
-3. Idempotently adds/updates the `# >>> termux-welcome >>>` block in `~/.bashrc` with:
-   - `alias update-welcome='git -C ~/termux-welcome pull && source ~/.bashrc'`
-   - Non-blocking background `git pull --ff-only --quiet` (3s timeout) on interactive launch
-   - `clear && bash ~/welcome.sh` and dynamic `PS1` loading (`eval "$(bash ~/welcome.sh --ps1)"`)
-4. Creates `~/.hushlogin` to silence Termux's default login banner.
