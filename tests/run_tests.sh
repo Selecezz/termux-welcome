@@ -549,6 +549,130 @@ test_render() {
     assert_le "$(printf '%s\n' "$dash_long" | max_visible_width)" 56 "long-name dashboard fits <= 56 cols"
 }
 
+test_cli() {
+    echo "=== Task 5: welcome.sh CLI ==="
+    local tmpdir=""
+    tmpdir=$(mktemp -d)
+    local cfg_dir="${tmpdir}/cfg"
+
+    # Relative 2-hop symlink resolution
+    mkdir -p "${tmpdir}/a/b"
+    ln -s "${REPO_ROOT}/welcome.sh" "${tmpdir}/a/hop1"
+    ln -s "../hop1" "${tmpdir}/a/b/welcome"
+
+    local help_out=""
+    help_out=$(WELCOME_CONFIG_DIR="$cfg_dir" WELCOME_NO_AUTO_UPDATE=1 bash "${tmpdir}/a/b/welcome" --help 2>&1)
+    assert_contains "$help_out" "--name" "--help lists --name"
+    assert_contains "$help_out" "--user" "--help lists --user"
+    assert_contains "$help_out" "--avatar" "--help lists --avatar"
+    assert_contains "$help_out" "--theme" "--help lists --theme"
+    assert_contains "$help_out" "--update" "--help lists --update"
+    assert_contains "$help_out" "--help" "--help lists --help"
+
+    # -h alias
+    local h_out=""
+    h_out=$(WELCOME_CONFIG_DIR="$cfg_dir" WELCOME_NO_AUTO_UPDATE=1 bash "${REPO_ROOT}/welcome.sh" -h 2>&1)
+    assert_contains "$h_out" "--name" "-h prints usage guide"
+
+    # --name / -n
+    local name_out=""
+    name_out=$(WELCOME_CONFIG_DIR="$cfg_dir" WELCOME_NO_AUTO_UPDATE=1 bash "${REPO_ROOT}/welcome.sh" --name "NEO" 2>&1)
+    assert_contains "$(cat "${cfg_dir}/config.env" 2>/dev/null || true)" 'DISPLAY_NAME="NEO"' "--name persists DISPLAY_NAME"
+    assert_le "$(printf '%s\n' "$name_out" | max_visible_width)" 56 "--name preview fits <= 56 cols"
+
+    WELCOME_CONFIG_DIR="$cfg_dir" WELCOME_NO_AUTO_UPDATE=1 bash "${REPO_ROOT}/welcome.sh" -n "CYBER" >/dev/null 2>&1
+    assert_contains "$(cat "${cfg_dir}/config.env" 2>/dev/null || true)" 'DISPLAY_NAME="CYBER"' "-n short flag updates DISPLAY_NAME"
+
+    if WELCOME_CONFIG_DIR="$cfg_dir" WELCOME_NO_AUTO_UPDATE=1 bash "${REPO_ROOT}/welcome.sh" --name "" >/dev/null 2>&1; then
+        fail "--name rejects empty value"
+    else
+        pass "--name rejects empty value"
+    fi
+
+    # --user / -u
+    local user_out=""
+    user_out=$(WELCOME_CONFIG_DIR="$cfg_dir" WELCOME_NO_AUTO_UPDATE=1 bash "${REPO_ROOT}/welcome.sh" --user "alex" 2>&1)
+    assert_contains "$(cat "${cfg_dir}/config.env" 2>/dev/null || true)" 'USERNAME="alex"' "--user persists USERNAME"
+    assert_contains "$user_out" "alex" "--user output confirms username"
+
+    WELCOME_CONFIG_DIR="$cfg_dir" WELCOME_NO_AUTO_UPDATE=1 bash "${REPO_ROOT}/welcome.sh" -u "sam" >/dev/null 2>&1
+    assert_contains "$(cat "${cfg_dir}/config.env" 2>/dev/null || true)" 'USERNAME="sam"' "-u short flag updates USERNAME"
+
+    # --avatar / -a (path with spaces + uppercase ext + cleanup old + self-copy safety)
+    local img_dir="${tmpdir}/my pics"
+    mkdir -p "$img_dir"
+    cp "${REPO_ROOT}/avatar.jpg" "${img_dir}/my pic.PNG"
+    cp "${REPO_ROOT}/avatar.jpg" "${img_dir}/second.webp"
+    printf 'not an image\n' > "${img_dir}/notes.txt"
+
+    local av_out=""
+    av_out=$(WELCOME_CONFIG_DIR="$cfg_dir" WELCOME_NO_AUTO_UPDATE=1 WELCOME_DISABLE_CHAFA=1 bash "${REPO_ROOT}/welcome.sh" --avatar "${img_dir}/my pic.PNG" 2>&1)
+    if [[ -f "${cfg_dir}/custom_avatar.png" ]]; then
+        pass "--avatar copies image to custom_avatar.png"
+    else
+        fail "--avatar copies image to custom_avatar.png"
+    fi
+    assert_contains "$(cat "${cfg_dir}/config.env" 2>/dev/null || true)" "custom_avatar.png" "--avatar updates AVATAR_PATH"
+    assert_contains "$av_out" "╭" "--avatar previews framed avatar"
+
+    # Re-applying the custom_avatar file to itself must not destroy it
+    if WELCOME_CONFIG_DIR="$cfg_dir" WELCOME_NO_AUTO_UPDATE=1 WELCOME_DISABLE_CHAFA=1 bash "${REPO_ROOT}/welcome.sh" -a "${cfg_dir}/custom_avatar.png" >/dev/null 2>&1 && [[ -s "${cfg_dir}/custom_avatar.png" ]]; then
+        pass "--avatar safely handles re-applying existing custom_avatar file"
+    else
+        fail "--avatar safely handles re-applying existing custom_avatar file"
+    fi
+
+    # Switching extension removes stale custom_avatar.png
+    WELCOME_CONFIG_DIR="$cfg_dir" WELCOME_NO_AUTO_UPDATE=1 WELCOME_DISABLE_CHAFA=1 bash "${REPO_ROOT}/welcome.sh" --avatar "${img_dir}/second.webp" >/dev/null 2>&1
+    if [[ -f "${cfg_dir}/custom_avatar.webp" && ! -f "${cfg_dir}/custom_avatar.png" ]]; then
+        pass "--avatar cleans up previous custom_avatar.* file"
+    else
+        fail "--avatar cleans up previous custom_avatar.* file"
+    fi
+
+    if WELCOME_CONFIG_DIR="$cfg_dir" WELCOME_NO_AUTO_UPDATE=1 bash "${REPO_ROOT}/welcome.sh" --avatar "${tmpdir}/does_not_exist.jpg" >/dev/null 2>&1; then
+        fail "--avatar rejects missing file"
+    else
+        pass "--avatar rejects missing file"
+    fi
+
+    if WELCOME_CONFIG_DIR="$cfg_dir" WELCOME_NO_AUTO_UPDATE=1 bash "${REPO_ROOT}/welcome.sh" --avatar "${img_dir}/notes.txt" >/dev/null 2>&1; then
+        fail "--avatar rejects unsupported .txt extension"
+    else
+        pass "--avatar rejects unsupported .txt extension"
+    fi
+
+    # --theme / -t
+    WELCOME_CONFIG_DIR="$cfg_dir" WELCOME_NO_AUTO_UPDATE=1 bash "${REPO_ROOT}/welcome.sh" --theme purple >/dev/null 2>&1
+    assert_contains "$(cat "${cfg_dir}/config.env" 2>/dev/null || true)" 'THEME_COLOR="purple"' "--theme persists purple"
+    WELCOME_CONFIG_DIR="$cfg_dir" WELCOME_NO_AUTO_UPDATE=1 bash "${REPO_ROOT}/welcome.sh" -t red >/dev/null 2>&1
+    assert_contains "$(cat "${cfg_dir}/config.env" 2>/dev/null || true)" 'THEME_COLOR="red"' "-t persists red"
+
+    if WELCOME_CONFIG_DIR="$cfg_dir" WELCOME_NO_AUTO_UPDATE=1 bash "${REPO_ROOT}/welcome.sh" --theme neon >/dev/null 2>&1; then
+        fail "--theme rejects invalid color"
+    else
+        pass "--theme rejects invalid color"
+    fi
+
+    # --ps1 bash & zsh reflect persisted config
+    local ps1_b="" ps1_z=""
+    ps1_b=$(WELCOME_CONFIG_DIR="$cfg_dir" bash "${REPO_ROOT}/welcome.sh" --ps1 bash)
+    ps1_z=$(WELCOME_CONFIG_DIR="$cfg_dir" bash "${REPO_ROOT}/welcome.sh" --ps1 zsh)
+    assert_contains "$ps1_b" "sam" "--ps1 bash uses persisted USERNAME"
+    assert_contains "$ps1_b" '\[' "--ps1 bash uses bash escaping"
+    assert_contains "$ps1_z" "sam" "--ps1 zsh uses persisted USERNAME"
+    assert_contains "$ps1_z" "%{" "--ps1 zsh uses zsh escaping"
+
+    # Unknown flag fails
+    if WELCOME_CONFIG_DIR="$cfg_dir" WELCOME_NO_AUTO_UPDATE=1 bash "${REPO_ROOT}/welcome.sh" --bogus >/dev/null 2>&1; then
+        fail "unknown flag exits non-zero"
+    else
+        pass "unknown flag exits non-zero"
+    fi
+
+    rm -rf "$tmpdir"
+}
+
 run_suite() {
     local filter="${1:-all}"
     case "$filter" in
@@ -557,6 +681,7 @@ run_suite() {
             test_banner
             test_platform
             test_render
+            test_cli
             ;;
         config)
             test_config
@@ -569,6 +694,9 @@ run_suite() {
             ;;
         render)
             test_render
+            ;;
+        cli)
+            test_cli
             ;;
         *)
             echo "Unknown test group: $filter" >&2
