@@ -91,3 +91,7 @@ AUTO_UPDATE="true"
 ```bash
 bash tests/run_tests.sh
 ```
+
+## License
+
+[MIT License](LICENSE) © 2026 Selecezz
